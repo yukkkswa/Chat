@@ -1,0 +1,25 @@
+{
+  "name": "nook-dm",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A DM-only Android chat app with Gemini-powered friends, wrapped with Capacitor.",
+  "scripts": {
+    "add:android": "npx cap add android",
+    "setup:android": "node scripts/setup-android.mjs",
+    "sync": "npx cap sync android"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/local-notifications": "^9.0.1",
+    "@capacitor/share": "^9.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}
