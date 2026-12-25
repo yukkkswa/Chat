@@ -63,7 +63,7 @@ Install version 3 over version 2 and your chats move over when it first opens. I
 
 ## Good to know
 
-- **Backups.** Nook saves everything to `Documents/Nook/nook-backup.json` a few seconds after something changes, and when you leave the app. The file survives an uninstall. A reinstalled app isn't allowed to open it by itself, so Android asks you to pick it once.
+- **Backups.** Nook saves everything to `Documents/Nook/nook-backup.json` a few seconds after something changes, and when you leave the app. The file survives an uninstall. A reinstalled app isn't allowed to open it by itself, so Android asks you to pick it once. Its new backups then get a number, like `nook-backup (1).json`. The newest file is always the right one.
 - **The backup isn't encrypted.** It holds your chats, the friends' memories and, by default, your API keys. Turn the keys off in **Data & Backup** if other apps on your phone can read your files.
 - **Friends text while the app is closed.** Android decides exactly when background work runs, so messages can be late. Battery savers can delay them a lot. If you get none, set Nook's battery use to **Unrestricted** in Android's settings.
 - **Privacy.** Your messages, the pictures you send to a chat and the friends' notes about you go to Google so Gemini can answer. Check [Google's terms](https://ai.google.dev/gemini-api/terms) for how free keys are treated.

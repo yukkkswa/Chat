@@ -28,7 +28,7 @@ import kotlinx.serialization.json.JsonPrimitive
 class WebImport(private val context: Context, private val files: MediaFiles) {
     val possible: Boolean get() = File(context.dataDir, "app_webview").walkTopDown().maxDepth(4).any { it.name == "Local Storage" }
 
-    suspend fun read(): Backup? = withTimeoutOrNull(15_000) {
+    suspend fun read(): Backup? = withTimeoutOrNull(45_000) {
         withContext(Dispatchers.Main) {
             val web = runCatching { open() }.getOrNull() ?: return@withContext null
             try {

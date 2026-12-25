@@ -127,7 +127,7 @@ fun SettingsTab() {
                 Column(Modifier.padding(horizontal = 14.dp).clip(RoundedCornerShape(18.dp)).background(Brush.verticalGradient(profileColors(me)))) {
                     val ring = profileColors(me).first()
                     Box(Modifier.fillMaxWidth().height(146.dp)) { BannerOf(me, Modifier.fillMaxWidth().height(104.dp)); Box(Modifier.align(Alignment.BottomStart).padding(start = 14.dp).background(ring, CircleShape).padding(5.dp)) { MeAvatar(78.dp, status = true, ring = ring, animate = true) } }
-                    Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) { Name(me, size = 22f, weight = FontWeight.ExtraBold); Txt(me.username + if (me.pronouns.isNotEmpty()) " • ${me.pronouns}" else "", size = 14.5f, color = s.soft); Badges(me.badges); Row(Modifier.padding(top = 11.dp), Arrangement.spacedBy(9.dp)) { Btn("Edit profile", Modifier.weight(1f), icon = Ic.edit, onClick = edit); Btn("View profile", Modifier.weight(1f), Tone.SOFT, Ic.eye, onClick = view) } }
+                    Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) { Name(me, size = 22f, weight = FontWeight.ExtraBold); Txt(me.username + if (me.pronouns.isNotEmpty()) " • ${me.pronouns}" else "", size = 14.5f, color = s.soft); Badges(me.badges); Row(Modifier.padding(top = 11.dp), Arrangement.spacedBy(9.dp)) { Btn("Edit", Modifier.weight(1f), icon = Ic.edit, onClick = edit); Btn("View", Modifier.weight(1f), Tone.SOFT, Ic.eye, onClick = view) } }
                 }
                 Label("Setup"); Rows("keys"); Label("App settings"); Rows("look", "notif", "status", "chat"); Label("Support"); Rows("data", "about")
             }

@@ -118,7 +118,7 @@ fun WelcomeScreen(found: Backup?) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(28.dp), Arrangement.Bottom, Alignment.CenterHorizontally) {
         Spacer(Modifier.weight(1f)); Twemoji("👋", 86.dp, true); Spacer(Modifier.height(24.dp))
         Txt("Welcome to Nook", size = 31f, color = s.bright, weight = FontWeight.ExtraBold, align = TextAlign.Center)
-        Txt(if (found != null) "There's a backup on this phone with ${count(found.people.count { it.relation == Relation.FRIEND }, "friend")} and ${count(found.messages.size, "message")}." else "If you had Nook before, bring everything back from **nook-backup.json** in Documents/Nook.", Modifier.padding(top = 10.dp).widthIn(max = 340.dp), 16f, s.soft, align = TextAlign.Center, rich = true)
+        Txt(if (found != null) "There's a backup on this phone with ${count(found.people.count { it.relation == Relation.FRIEND }, "friend")} and ${count(found.messages.size, "message")}." else "If you had Nook before, bring everything back from **nook-backup.json** in Documents/Nook. If there are several, pick the newest.", Modifier.padding(top = 10.dp).widthIn(max = 340.dp), 16f, s.soft, align = TextAlign.Center, rich = true)
         Spacer(Modifier.weight(1f))
         Column(Modifier.widthIn(max = 420.dp), Arrangement.spacedBy(10.dp)) {
             if (found != null) Btn(if (busy) "Restoring..." else "Restore my chats", Modifier.fillMaxWidth(), enabled = !busy) { bring(found) }

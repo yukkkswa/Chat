@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -303,7 +305,7 @@ fun Badges(ids: List<String>, modifier: Modifier = Modifier, size: Dp = 22.dp) {
 @Composable
 fun ItemPreview(item: Item, modifier: Modifier, animate: Boolean, name: String = "Nook") {
     when (item.kind) {
-        Catalog.DECO -> Box(modifier, androidx.compose.ui.Alignment.Center) { DefaultPicture(0, Modifier.fillMaxSize(.72f)); Decoration(item.id, Modifier.fillMaxSize(.864f), animate) }
+        Catalog.DECO -> Box(modifier, androidx.compose.ui.Alignment.Center) { DefaultPicture(0, Modifier.fillMaxHeight(.72f).aspectRatio(1f)); Decoration(item.id, Modifier.fillMaxHeight(.864f).aspectRatio(1f), animate) }
         Catalog.BANNER -> Banner(item.id, "", modifier, animate)
         Catalog.FX -> { val t = rememberClock(animate); Canvas(modifier.clipToBounds()) { drawRect(Brush.verticalGradient(listOf(h(0x23263A), h(0x12131C)))); effect(item.id, t.value) } }
         Catalog.PLATE -> Box(modifier, androidx.compose.ui.Alignment.Center) { PlateText(name, item.id, fontSize = MaterialSizes.plate, fontWeight = FontWeight.ExtraBold, animate = animate) }
