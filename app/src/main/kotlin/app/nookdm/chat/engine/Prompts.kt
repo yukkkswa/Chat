@@ -106,7 +106,7 @@ class Prompts(private val repo: Repo) {
             if (hol != null) append(" It's ${hol.name}${if (hol.off) " and you're off" else ""}.")
             append(if (b.isNotEmpty()) " You are $b right now, so you answer between things." else if (withFriend) " You're in the middle of something with a friend right now." else if (rich != null) " Right now: ${rich.verb.lowercase()} ${rich.track?.let { "\"${it.title}\" by ${it.by}" } ?: rich.name}." else " You are free right now.")
             if (ev != null) append(" ${ev.note}")
-            if (ev?.id == "sick") append(if (p.eventUntil - now < 14 * HOUR && p.eventId == "sick") " It's the tail end of it, you're nearly fine." else " You stayed home and mostly slept.")
+            if (ev?.id == "sick") append(if (p.eventUntil - now < 14 * HOUR && p.eventId == "sick") " It's the tail end of it, you're nearly fine." else " You cancelled everything and mostly slept.")
             append(" ${Own.weatherText(p, now)} Weather is small talk, so it comes up rarely.")
             Own.journey(p, now)?.let { t ->
                 val d = ((t.until - now) / DAY).toInt()
