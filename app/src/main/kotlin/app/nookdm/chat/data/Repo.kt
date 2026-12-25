@@ -253,7 +253,7 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
         changed()
     }
 
-    suspend fun removeGroup(id: String) = lock.withLock { db.withTransaction { db.groups().delete(id); db.messages().clear(id) }; _groups.value = _groups.value - id; changed() }
+    suspend fun removeGroup(id: String) = lock.withLock { db.withTransaction { db.groups().delete(id); db.messages().clear(id); db.vault().clearPlans(id) }; _groups.value = _groups.value - id; changed() }
 
     // ---------- everything at once ----------
     /** Every account on this phone. */

@@ -58,7 +58,7 @@ class Stories(private val repo: Repo, private val gemini: Gemini, private val ph
     private fun plan(p: Person, now: Long): List<Pair<String, Long>> = (0L..1L).mapNotNull { back ->
         val day = p.local(now).toLocalDate().minusDays(back)
         if (hash("${p.id}story$day") >= habit(p)) return@mapNotNull null
-        val at = day.atStartOfDay(p.zone).toInstant().toEpochMilli() + ((9 + hash("${p.id}storyat$day") * 14.5) * HOUR).toLong()
+        val at = day.atStartOfDay(p.zoneAt(now)).toInstant().toEpochMilli() + ((9 + hash("${p.id}storyat$day") * 14.5) * HOUR).toLong()
         if (at > now || now - at > 16 * HOUR || at < p.since || Life.sleep(p, at) == Sleep.ASLEEP) null else "st${p.id}${day.toEpochDay()}" to at
     }
 

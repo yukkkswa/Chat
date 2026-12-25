@@ -13,11 +13,15 @@ import app.nookdm.chat.data.*
 import app.nookdm.chat.engine.Catalog
 import app.nookdm.chat.engine.Dev
 import app.nookdm.chat.engine.Force
+import app.nookdm.chat.engine.Nudge
+import app.nookdm.chat.engine.Own
+import app.nookdm.chat.engine.Scene
 import app.nookdm.chat.engine.hash
 import app.nookdm.chat.net.Hosts
 import app.nookdm.chat.work.Background
 import app.nookdm.chat.work.Notifier
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.min
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -50,7 +54,7 @@ class AppTest {
         server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { asked += request.body?.utf8() ?: ""; if ("interactions" in request.url.encodedPath) return spoken(); return MockResponse.Builder().code(200).body(NookJson.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.buildJsonObject { put("candidates", kotlinx.serialization.json.JsonArray(listOf(NookJson.parseToJsonElement("""{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(answer)}}]}}""")))) })).build() } }
         server.start(); val u = server.url("/").toString().trimEnd('/')
         g = Graph(app, Hosts(u, u, u, u), Room.inMemoryDatabaseBuilder(app, NookDatabase::class.java).build(), "test${System.nanoTime()}", speaker)
-        g.engine.pace = 0.0
+        g.engine.pace = 0.0; Own.still = true
         runBlocking { g.repo.awaitReady(); g.restore(Demo.backup(withKeys = true)); g.auth.later() }
     }
     @After fun down() = server.close()
@@ -199,6 +203,72 @@ class AppTest {
             assertTrue(log("theo").any { it.media?.type == Media.LINK }); assertTrue(log("theo").any { it.edited && it.was.isNotEmpty() }); assertTrue(Dev.state.value.calls.isNotEmpty()); assertFalse(Dev.state.value.calls.any { "test-gemini" in it.prompt })
         } finally { Dev.reset() }
         assertFalse(Dev.awake); assertEquals(1.0, Dev.pace, 0.0)
+    }
+
+    // ---------- lives of their own ----------
+    private suspend fun prompt(id: String) = g.engine.prompts.system(g.repo.friend(id)!!, System.currentTimeMillis())
+
+    @Test fun `what goes on in a life reaches the prompt`() = runBlocking {
+        try {
+            assertFalse("A longer thing" in prompt("theo")); Dev.unlock(); for (s in Scene.entries) Dev.toggle("theo", s)
+            val p = prompt("theo")
+            for (t in listOf("A longer thing in your life", "not at home", "It's your birthday today", "You've caught a cold", "There's a storm outside", "Yesterday was rough", "aren't talking right now")) assertTrue(t, t in p)
+            assertTrue("a friend of both knows", "It's Theo's birthday today" in prompt("maya")); assertTrue("the other side too", "aren't talking right now" in prompt("maya"))
+            assertTrue("Not talking to each other" in g.engine.prompts.group(g.repo.group("gc")!!, g.repo.members(g.repo.group("gc")!!), false, false, System.currentTimeMillis()))
+        } finally { Dev.reset() }
+        assertFalse("A longer thing" in prompt("theo"))
+    }
+
+    @Test fun `friends learn your birthday and wish you well once`() = runBlocking {
+        val d = java.time.LocalDate.now(); val key = "%02d-%02d".format(d.monthValue, d.dayOfMonth)
+        g.repo.editPerson("theo") { it.copy(memory = "sharp", sinceMem = 20, xp = 100) }
+        answer = """{"facts":[],"birthday":"$key"}"""; g.engine.send("theo", "its my birthday btw"); wait("the memory") { g.repo.editPerson("theo") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.engine.sweep(true); g.repo.db.vault().of("theo").any { it.text == "Their birthday is $key" } }
+        assertTrue("It's their birthday today" in prompt("theo"))
+        answer = "ok"; g.engine.sweep(true); g.engine.stopAll(); g.repo.db.messages().clear("theo"); assertTrue("birthday today" in g.engine.prompts.nudge(g.repo.friend("theo")!!, Nudge.REGULAR, System.currentTimeMillis()).first)
+        g.repo.addMessage(Message("w1", "theo", "theo", "happy bday", System.currentTimeMillis())); assertFalse("Wish them" in g.engine.prompts.nudge(g.repo.friend("theo")!!, Nudge.REGULAR, System.currentTimeMillis()).first)
+    }
+
+    @Test fun `a wish on their birthday is noticed`() = runBlocking {
+        try {
+            Dev.unlock(); Dev.edit { it.copy(noLeftOnRead = true) }; Dev.toggle("theo", Scene.BIRTHDAY); val x = g.repo.friend("theo")!!
+            assertTrue("haven't said anything about your birthday" in prompt("theo")); g.engine.send("theo", "happy birthday!!").join()
+            assertTrue("They wished you" in prompt("theo")); assertTrue(g.repo.friend("theo")!!.xp >= x.xp + 4); assertTrue(g.repo.friend("theo")!!.mood > x.mood)
+        } finally { Dev.reset() }
+    }
+
+    @Test fun `a word that rubbed off stays, also in a backup`() = runBlocking {
+        val now = System.currentTimeMillis(); g.repo.editPerson("theo") { it.copy(xp = 150, sinceMem = 20) }
+        for (i in 0 until 40) g.repo.addMessage(Message("s$i", "theo", ME, if (i % 2 == 0) "ngl that was number $i" else "it happened again $i", now - DAY + i * MINUTE)); answer = """{"facts":[]}"""
+        g.engine.send("theo", "ngl same"); wait("the word") { g.repo.editPerson("theo") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.engine.sweep(true); g.repo.db.vault().of("theo").any { it.kind == SLANG && it.text == "ngl" } }
+        assertTrue("started saying \"ngl\"" in prompt("theo")); assertFalse("(null)" in prompt("theo"))
+        val b = Backup.parse(NookJson.encodeToString(Backup.serializer(), g.repo.snapshot(false)), g.files); assertTrue(b.worlds.single().memories.any { it.kind == SLANG })
+    }
+
+    @Test fun `a group that agrees on a day comes back to it`() = runBlocking {
+        val day = java.time.LocalDate.now().plusDays(3)
+        answer = """[{"who":"maya.exe","text":"film night?"},{"who":"theo.exe","text":"sure","plan":{"what":"film night on a call","day":"$day"}},{"who":"rin.exe","text":"idk"}]"""
+        g.engine.send("gc", "im so bored"); wait("the plan") { g.repo.editGroup("gc") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.engine.sweep(true); g.repo.db.vault().plans("gc").isNotEmpty() }
+        val p = g.repo.db.vault().plans("gc").single(); assertTrue(g.repo.group("gc")!!.nextPingAt <= p.at)
+        val b = Backup.parse(NookJson.encodeToString(Backup.serializer(), g.repo.snapshot(false)), g.files); assertTrue(b.worlds.single().plans.any { it.personId == "gc" })
+        // The day has come.
+        g.repo.dropPlan(p); g.repo.addPlan(Plan(personId = "gc", text = p.text, at = System.currentTimeMillis() - MINUTE)); g.repo.editGroup("gc") { it.copy(nextPingAt = 1, awaiting = false, holdUntil = 0, pings = 0) }; g.repo.editSettings { it.copy(pings = true) }
+        answer = """[{"who":"rin.exe","text":"wait was that today"},{"who":"theo.exe","text":"yes"},{"who":"maya.exe","text":"oh no"}]"""; wait("somebody brings it up") { g.repo.editGroup("gc") { it.copy(nextPingAt = min(it.nextPingAt, 1)) }; g.engine.sweep(true); g.repo.db.vault().plans("gc").isEmpty() }
+        assertTrue(asked.any { "film night on a call" in it && "around now" in it })
+        g.social.leave("gc"); assertTrue(g.repo.db.vault().plans("gc").isEmpty())
+    }
+
+    @Test fun `nvm is answered in character and an old message can come back`() = runBlocking {
+        g.repo.db.messages().clear("theo"); val now = System.currentTimeMillis()
+        g.repo.addMessage(Message("o1", "theo", ME, "i think i want to learn the accordion", now - 12 * DAY)); assertTrue("accordion" in g.engine.prompts.memoryLane(g.repo.friend("theo")!!, now)!!)
+        g.repo.db.messages().clear("theo"); g.repo.addMessage(Message("o2", "theo", ME, "i was crying all night about the funeral", now - 12 * DAY)); assertNull(g.engine.prompts.memoryLane(g.repo.friend("theo")!!, now))
+        assertTrue("hadn't talked for 11 days" in run { g.repo.addMessage(Message("o3", "theo", ME, "hey stranger", now - DAY + HOUR * 13)); prompt("theo") })
+        g.repo.addMessage(Message("o4", "theo", "theo", "nvm", now - MINUTE)); g.engine.send("theo", "what"); wait("the question") { g.repo.editPerson("theo") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.engine.sweep(true); asked.any { "You were typing something and dropped it" in it } }
+    }
+
+    @Test fun `people drift apart slowly when you stay away`() = runBlocking {
+        answer = "{}"; val now = System.currentTimeMillis(); g.repo.db.messages().clear("theo"); g.repo.addMessage(Message("d1", "theo", ME, "bye then", now - 20 * DAY)); g.repo.editPerson("theo") { it.copy(xp = 200) }; g.repo.editPerson("maya") { it.copy(xp = 200) }
+        g.repo.editPrefs { it.copy(lastRoll = java.time.LocalDate.now().minusDays(5).toString()) }; g.social.dailyRoll()
+        assertTrue(g.repo.friend("theo")!!.xp in 170 until 200); assertEquals(200, g.repo.friend("maya")!!.xp)
     }
 
     @Test fun `dots never outlive an answer that failed`() = runBlocking {

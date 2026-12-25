@@ -302,6 +302,7 @@ fun Ui.used(emoji: String) = model.run { graph.repo.editPrefs(quiet = true) { it
 fun Ui.pin(m: Message) = model.run {
     graph.repo.editMessage(m.id) { it.copy(pinned = !m.pinned) }
     if (!m.pinned) graph.repo.addMessage(Message(newId(), m.chatId, SYS, "You pinned a message.", System.currentTimeMillis()))
+    if (!m.pinned && !m.mine) graph.engine.pinned(m)
 }
 
 fun Ui.delete(m: Message) = model.run {

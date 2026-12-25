@@ -2,6 +2,16 @@ package app.nookdm.chat
 
 /** What's New. Opens once after every update, so each versionName in app/build.gradle.kts needs an entry here. */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "3.5.0" to listOf(
+        "Friends have lives of their own: storylines that go on for weeks, trips, birthdays, sick days and weather",
+        "They start typing, think better of it and send nvm. They bring up old messages, remember things wrong and tease you about your habits",
+        "Over time a good friend picks up a word or two from you",
+        "A bad day can last into the next one, and people drift apart a little when you don't write for a while",
+        "Friends who know each other fall out, make up and make plans. After a group chat somebody may write to you alone",
+        "Groups can agree on a day and come back to it, and friends notice what you pin",
+        "Tell a friend when your birthday is and see who remembers",
+        "In the Telegram theme some profiles show a birthday",
+    ),
     "3.4.0" to listOf(
         "Voice notes have sound now. Press play and your friend says it out loud, in a voice of their own",
         "Polls: in every Discord chat, and in Signal and Telegram groups. Friends vote and sometimes make their own",

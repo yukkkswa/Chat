@@ -81,7 +81,8 @@ Install version 3 over version 2 and your chats move over when it first opens. I
 - **Notifications.** You can reply or mark a message as read without opening Nook. **Settings > Notifications** can hide what the message says.
 - **Privacy.** Your messages, the pictures you send to a chat or put in a story and the friends' notes about you go to Google so Gemini can answer. When you play a voice note, its words go to Google too, and the sound that comes back stays on the phone. Check [Google's terms](https://ai.google.dev/gemini-api/terms) for how free keys are treated.
 - **Rate limits.** Free Gemini keys have limits. When the chosen model is busy, Nook tries Flash-Lite. You can turn that off in **API Keys**.
-- **The songs, activities, links and stories are made up.** Nothing connects to Spotify or YouTube.
+- **The songs, activities, links and stories are made up.** Nothing connects to Spotify or YouTube. The weather and trips friends talk about are made up too, on your phone, from the place and the season.
+- **Friends have lives of their own.** Storylines, birthdays, fights and trips go on whether you write or not, and people drift apart a little after about a week without a word. The faint "i" in the corner of a profile shows what's going on.
 - **Voice notes are read out by Gemini** the first time you press play. That uses your key, and the free limits for voices are small. The transcript is always there.
 - **Developer Mode.** Tap the version in **Settings > App Info** ten times quickly. It has switches for testing and turns itself off when you close the app. Its test call uses your microphone and sends your voice to Google while the call lasts. Nook doesn't save it.
 

@@ -1732,5 +1732,773 @@
     "w": 26
    }
   ]
+ },
+ "arcs": [
+  {
+   "id": "crush",
+   "no": [],
+   "steps": [
+    {
+     "note": "There's someone you keep running into and you've started looking forward to it. You don't know their name yet.",
+     "status": "",
+     "days": 5,
+     "mood": 3
+    },
+    {
+     "note": "You finally talked to the person you keep running into. It was about a vending machine. You think it went fine.",
+     "status": "dont ask",
+     "days": 5,
+     "mood": 6
+    },
+    {
+     "note": "You have their number now and have been staring at a half written text for two days.",
+     "status": "typing...",
+     "days": 4,
+     "mood": 2
+    }
+   ],
+   "ends": [
+    {
+     "note": "You went for a drink with them. No spark at all, and you're both weirdly relieved.",
+     "status": "well that was nothing",
+     "days": 8,
+     "mood": 0
+    },
+    {
+     "note": "You've been out twice now and it's going well. You're trying not to jinx it.",
+     "status": "in a good mood dont ruin it",
+     "days": 9,
+     "mood": 10
+    },
+    {
+     "note": "They have a partner. You found out in the worst casual way.",
+     "status": "love that for me",
+     "days": 8,
+     "mood": -9
+    }
+   ]
+  },
+  {
+   "id": "flat",
+   "no": [],
+   "steps": [
+    {
+     "note": "Your landlord wants to sell the place and you have two months to find something else.",
+     "status": "looking for a flat",
+     "days": 6,
+     "mood": -7
+    },
+    {
+     "note": "You've seen four flats. One had a shower in the kitchen.",
+     "status": "flat hunting is hell",
+     "days": 7,
+     "mood": -4
+    },
+    {
+     "note": "You found a small place you really want and sent in the papers. Now you wait.",
+     "status": "please please please",
+     "days": 4,
+     "mood": -1
+    }
+   ],
+   "ends": [
+    {
+     "note": "You got the flat. You're surrounded by boxes and own no curtains.",
+     "status": "boxes everywhere",
+     "days": 10,
+     "mood": 9
+    },
+    {
+     "note": "You didn't get the flat. You're staying with someone for now and hate talking about it.",
+     "status": "living out of a bag",
+     "days": 9,
+     "mood": -10
+    }
+   ]
+  },
+  {
+   "id": "driving",
+   "no": [],
+   "steps": [
+    {
+     "note": "You started driving lessons late and you're embarrassed about it.",
+     "status": "",
+     "days": 7,
+     "mood": 0
+    },
+    {
+     "note": "You stalled the car four times at one light today while a bus honked.",
+     "status": "never driving again",
+     "days": 6,
+     "mood": -3
+    },
+    {
+     "note": "Your driving test is in a few days and you keep dreaming about it.",
+     "status": "driving test soon",
+     "days": 4,
+     "mood": -5
+    }
+   ],
+   "ends": [
+    {
+     "note": "You passed the driving test, barely. You've mentioned it to the cashier.",
+     "status": "passed!!",
+     "days": 8,
+     "mood": 13
+    },
+    {
+     "note": "You failed the driving test on parking. You have to do it again next month.",
+     "status": "parking is a scam",
+     "days": 8,
+     "mood": -9
+    }
+   ]
+  },
+  {
+   "id": "cat",
+   "no": [],
+   "steps": [
+    {
+     "note": "A stray cat has started sitting outside your window every evening.",
+     "status": "there's a cat",
+     "days": 6,
+     "mood": 4
+    },
+    {
+     "note": "The stray cat came inside for ten minutes. You bought food. You're not keeping it.",
+     "status": "it's not my cat",
+     "days": 6,
+     "mood": 6
+    },
+    {
+     "note": "You put up a note about the cat and half hope nobody calls.",
+     "status": "still not my cat",
+     "days": 5,
+     "mood": 1
+    }
+   ],
+   "ends": [
+    {
+     "note": "Nobody called. The cat lives with you now and has a name you refuse to defend.",
+     "status": "ok it's my cat",
+     "days": 10,
+     "mood": 12
+    },
+    {
+     "note": "The cat's owner came to get it. It's called Gregory. You're fine.",
+     "status": "rip gregory era",
+     "days": 8,
+     "mood": -8
+    }
+   ]
+  },
+  {
+   "id": "oldfriend",
+   "no": [],
+   "steps": [
+    {
+     "note": "A friend from school hasn't answered you in three weeks and you've noticed you're counting.",
+     "status": "",
+     "days": 6,
+     "mood": -5
+    },
+    {
+     "note": "You found out that old friend had a party and didn't invite you.",
+     "status": "ok then",
+     "days": 6,
+     "mood": -9
+    },
+    {
+     "note": "You wrote your old friend a long message and deleted it, twice.",
+     "status": "",
+     "days": 5,
+     "mood": -6
+    }
+   ],
+   "ends": [
+    {
+     "note": "Your old friend called out of nowhere. They'd had an awful month. You talked for two hours.",
+     "status": "glad i picked up",
+     "days": 7,
+     "mood": 9
+    },
+    {
+     "note": "You've decided to let that old friendship go. It feels lighter and also bad.",
+     "status": "",
+     "days": 8,
+     "mood": -3
+    }
+   ]
+  },
+  {
+   "id": "newjob",
+   "no": [
+    "class"
+   ],
+   "steps": [
+    {
+     "note": "You applied for a different job and told almost nobody.",
+     "status": "",
+     "days": 6,
+     "mood": 1
+    },
+    {
+     "note": "You have an interview for that other job. You own one good shirt.",
+     "status": "do i own an iron",
+     "days": 5,
+     "mood": -2
+    },
+    {
+     "note": "The interview went ok, you think. Every unknown number makes your stomach drop.",
+     "status": "waiting for a call",
+     "days": 5,
+     "mood": -4
+    }
+   ],
+   "ends": [
+    {
+     "note": "You got the new job. You start next month and haven't told your boss.",
+     "status": "good news (secret)",
+     "days": 9,
+     "mood": 13
+    },
+    {
+     "note": "They gave the job to someone else, by an email with your name spelled wrong.",
+     "status": "cool cool cool",
+     "days": 8,
+     "mood": -10
+    }
+   ]
+  },
+  {
+   "id": "parcels",
+   "no": [],
+   "steps": [
+    {
+     "note": "Parcels for someone called Bernd keep arriving at your place. There is no Bernd.",
+     "status": "who is bernd",
+     "days": 6,
+     "mood": 1
+    },
+    {
+     "note": "There are now three parcels for Bernd. One of them rattles.",
+     "status": "bernd update: 3",
+     "days": 6,
+     "mood": 3
+    },
+    {
+     "note": "You left a note for Bernd at the door. Somebody wrote back on it: 'soon'.",
+     "status": "bernd replied",
+     "days": 5,
+     "mood": 2
+    }
+   ],
+   "ends": [
+    {
+     "note": "Bernd came. He's eighty, lives across the street and brought you a cake.",
+     "status": "bernd is real",
+     "days": 8,
+     "mood": 9
+    },
+    {
+     "note": "The parcels stopped. You miss Bernd a little.",
+     "status": "farewell bernd",
+     "days": 8,
+     "mood": -1
+    }
+   ]
+  },
+  {
+   "id": "running",
+   "no": [],
+   "steps": [
+    {
+     "note": "You signed up for a 10k while feeling good about yourself. You can't run.",
+     "status": "why did i sign up",
+     "days": 7,
+     "mood": 1
+    },
+    {
+     "note": "You're running three times a week and one of your knees makes a noise.",
+     "status": "knee says no",
+     "days": 7,
+     "mood": 2
+    },
+    {
+     "note": "The 10k is this weekend and you've eaten pasta three days in a row for science.",
+     "status": "carb loading",
+     "days": 4,
+     "mood": 3
+    }
+   ],
+   "ends": [
+    {
+     "note": "You finished the 10k. You were overtaken by a man dressed as a banana.",
+     "status": "beaten by a banana",
+     "days": 8,
+     "mood": 11
+    },
+    {
+     "note": "You twisted your ankle two days before the 10k. You're not over it.",
+     "status": "ankle: gone",
+     "days": 8,
+     "mood": -8
+    }
+   ]
+  },
+  {
+   "id": "wedding",
+   "no": [],
+   "steps": [
+    {
+     "note": "Your sibling is getting married and asked you to give a speech.",
+     "status": "",
+     "days": 7,
+     "mood": 1
+    },
+    {
+     "note": "You've written one sentence of the wedding speech. It's 'hello'.",
+     "status": "writing a speech (help)",
+     "days": 7,
+     "mood": -4
+    },
+    {
+     "note": "The wedding is this weekend. The speech is in your notes app, next to the shopping list.",
+     "status": "wedding weekend",
+     "days": 4,
+     "mood": -3
+    }
+   ],
+   "ends": [
+    {
+     "note": "You gave the speech. People cried in the good way and an uncle hugged you too long.",
+     "status": "survived the speech",
+     "days": 8,
+     "mood": 10
+    },
+    {
+     "note": "You lost your place in the speech and ended with 'anyway'. It's on video.",
+     "status": "never watching that video",
+     "days": 8,
+     "mood": -4
+    }
+   ]
+  },
+  {
+   "id": "tooth",
+   "no": [],
+   "steps": [
+    {
+     "note": "One of your teeth hurts and you're pretending it doesn't.",
+     "status": "",
+     "days": 5,
+     "mood": -4
+    },
+    {
+     "note": "The dentist says the wisdom tooth has to come out. You said you'd think about it.",
+     "status": "teeth are a mistake",
+     "days": 6,
+     "mood": -6
+    },
+    {
+     "note": "They take the tooth out this week. You've read far too much about it.",
+     "status": "pray for my tooth",
+     "days": 3,
+     "mood": -8
+    }
+   ],
+   "ends": [
+    {
+     "note": "The tooth is out. You're eating soup and look like a hamster.",
+     "status": "soup only",
+     "days": 6,
+     "mood": -2
+    },
+    {
+     "note": "The tooth is out and it was honestly nothing. You're annoyed about all the worrying.",
+     "status": "that was it??",
+     "days": 6,
+     "mood": 5
+    }
+   ]
+  },
+  {
+   "id": "saving",
+   "no": [],
+   "steps": [
+    {
+     "note": "You're saving for something big and stupid and you've got a jar for it.",
+     "status": "no i cant come out",
+     "days": 8,
+     "mood": 1
+    },
+    {
+     "note": "You're close to what you need for the thing you're saving for. You keep looking at pictures of it.",
+     "status": "almost there",
+     "days": 6,
+     "mood": 4
+    },
+    {
+     "note": "Something at home broke and it's eating your savings.",
+     "status": "back to zero",
+     "days": 5,
+     "mood": -8
+    }
+   ],
+   "ends": [
+    {
+     "note": "You bought the thing in the end, second hand. It has a scratch and you love it.",
+     "status": "look what i got",
+     "days": 8,
+     "mood": 11
+    },
+    {
+     "note": "You spent the savings on rent and one very good dinner. You say you're at peace with it.",
+     "status": "poor but fed",
+     "days": 7,
+     "mood": -3
+    }
+   ]
+  },
+  {
+   "id": "resit",
+   "no": [
+    "day",
+    "early",
+    "eve",
+    "night",
+    "free"
+   ],
+   "steps": [
+    {
+     "note": "You failed one exam and signed up to take it again. Nobody at home knows.",
+     "status": "",
+     "days": 6,
+     "mood": -6
+    },
+    {
+     "note": "You're studying for the exam you have to take again and it still makes no sense.",
+     "status": "studying (again)",
+     "days": 7,
+     "mood": -5
+    },
+    {
+     "note": "The second try at that exam is in two days.",
+     "status": "exam in 2 days",
+     "days": 2,
+     "mood": -8
+    }
+   ],
+   "ends": [
+    {
+     "note": "You passed the exam on the second try. By two points.",
+     "status": "2 points is 2 points",
+     "days": 8,
+     "mood": 12
+    },
+    {
+     "note": "You think you failed it again. The result takes a week.",
+     "status": "dont ask about the exam",
+     "days": 8,
+     "mood": -9
+    }
+   ]
+  },
+  {
+   "id": "neighbor",
+   "no": [],
+   "steps": [
+    {
+     "note": "Someone in your building has started leaving angry notes in the hallway, all in capitals.",
+     "status": "NOTES IN THE HALL",
+     "days": 5,
+     "mood": 1
+    },
+    {
+     "note": "The angry note person has replied to another angry note. There are two of them now.",
+     "status": "note war",
+     "days": 6,
+     "mood": 4
+    },
+    {
+     "note": "Somebody accused you of writing the notes. You did write one.",
+     "status": "i can explain",
+     "days": 5,
+     "mood": -2
+    }
+   ],
+   "ends": [
+    {
+     "note": "The note war ended with a barbecue nobody wanted. You ate three sausages.",
+     "status": "peace in the hallway",
+     "days": 7,
+     "mood": 6
+    },
+    {
+     "note": "All the notes were taken down. The hallway feels empty.",
+     "status": "end of an era",
+     "days": 7,
+     "mood": 0
+    }
+   ]
+  },
+  {
+   "id": "screenbreak",
+   "no": [],
+   "steps": [
+    {
+     "note": "You deleted most of your apps to get your life back. This one stayed.",
+     "status": "offline era",
+     "days": 5,
+     "mood": 3
+    },
+    {
+     "note": "You've been off the other apps for a week and rearranged your room twice.",
+     "status": "touched grass",
+     "days": 6,
+     "mood": 4
+    }
+   ],
+   "ends": [
+    {
+     "note": "You reinstalled everything at 2am and feel nothing.",
+     "status": "im back",
+     "days": 7,
+     "mood": -3
+    },
+    {
+     "note": "You haven't missed the other apps in days and are getting a bit smug about it.",
+     "status": "reading a BOOK",
+     "days": 8,
+     "mood": 6
+    }
+   ]
+  }
+ ],
+ "dramas": [
+  "{a} told people something {b} had said in confidence",
+  "{b} cancelled on {a} for the third time, an hour before",
+  "{a} borrowed something from {b} and gave it back broken",
+  "{b} made a joke about {a} in front of everyone and it landed badly",
+  "{a} owes {b} money and pretends to have forgotten",
+  "{b} hung out with people {a} can't stand and didn't mention it",
+  "{a} said {b} only talks about themselves",
+  "{b} liked a post making fun of something {a} loves",
+  "{a} left {b} waiting for an hour and said nothing",
+  "{b} spoiled the ending of a show {a} was halfway through, on purpose"
+ ],
+ "meets": {
+  "near": [
+   "getting food at the place with the bad chairs",
+   "going to the flea market",
+   "watching a film on somebody's couch",
+   "a walk that turns into errands",
+   "helping carry a wardrobe up the stairs",
+   "drinks, just one"
+  ],
+  "far": [
+   "watching the same film on a call",
+   "a game night on voice",
+   "cooking the same recipe on a call and comparing",
+   "a long overdue call",
+   "finishing the co-op game they started in spring"
+  ]
+ },
+ "trips": [
+  "visiting a friend who moved there",
+  "seeing family",
+  "because the ticket was cheap",
+  "for a wedding of someone you barely know",
+  "for work, sort of",
+  "for a concert",
+  "because you needed to get out"
+ ],
+ "climate": {
+  "America/New_York": [
+   4,
+   29,
+   200,
+   0.31
+  ],
+  "America/Chicago": [
+   0,
+   29,
+   200,
+   0.31
+  ],
+  "America/Denver": [
+   7,
+   31,
+   200,
+   0.22
+  ],
+  "America/Los_Angeles": [
+   19,
+   28,
+   225,
+   0.08
+  ],
+  "America/Toronto": [
+   -1,
+   27,
+   200,
+   0.33
+  ],
+  "America/Vancouver": [
+   7,
+   23,
+   210,
+   0.42
+  ],
+  "Europe/London": [
+   8,
+   23,
+   205,
+   0.36
+  ],
+  "Europe/Dublin": [
+   8,
+   19,
+   205,
+   0.42
+  ],
+  "Australia/Sydney": [
+   17,
+   27,
+   20,
+   0.3
+  ],
+  "Australia/Perth": [
+   18,
+   31,
+   30,
+   0.22
+  ],
+  "Pacific/Auckland": [
+   14,
+   24,
+   35,
+   0.38
+  ],
+  "America/Sao_Paulo": [
+   22,
+   29,
+   30,
+   0.33
+  ],
+  "America/Mexico_City": [
+   21,
+   27,
+   125,
+   0.32
+  ],
+  "America/Argentina/Buenos_Aires": [
+   15,
+   30,
+   15,
+   0.25
+  ],
+  "Europe/Berlin": [
+   3,
+   25,
+   205,
+   0.33
+  ],
+  "Europe/Paris": [
+   7,
+   25,
+   205,
+   0.31
+  ],
+  "Europe/Madrid": [
+   10,
+   33,
+   205,
+   0.16
+  ],
+  "Europe/Rome": [
+   12,
+   31,
+   210,
+   0.22
+  ],
+  "Europe/Warsaw": [
+   1,
+   25,
+   200,
+   0.33
+  ],
+  "Europe/Stockholm": [
+   0,
+   23,
+   200,
+   0.32
+  ],
+  "Europe/Helsinki": [
+   -2,
+   22,
+   200,
+   0.34
+  ],
+  "Europe/Amsterdam": [
+   6,
+   22,
+   205,
+   0.38
+  ],
+  "Europe/Istanbul": [
+   9,
+   29,
+   215,
+   0.27
+  ],
+  "Europe/Bucharest": [
+   3,
+   31,
+   205,
+   0.24
+  ],
+  "Asia/Kolkata": [
+   24,
+   36,
+   140,
+   0.25
+  ],
+  "Asia/Manila": [
+   30,
+   34,
+   125,
+   0.38
+  ],
+  "Asia/Jakarta": [
+   31,
+   33,
+   270,
+   0.4
+  ],
+  "Asia/Tokyo": [
+   10,
+   31,
+   220,
+   0.29
+  ],
+  "Asia/Seoul": [
+   2,
+   30,
+   215,
+   0.28
+  ],
+  "Africa/Johannesburg": [
+   18,
+   27,
+   350,
+   0.25
+  ],
+  "Africa/Lagos": [
+   29,
+   33,
+   60,
+   0.33
+  ]
  }
 }

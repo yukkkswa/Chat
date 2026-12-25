@@ -11,12 +11,14 @@ import app.nookdm.chat.data.Person
 import app.nookdm.chat.data.Relation
 import app.nookdm.chat.data.Repo
 import app.nookdm.chat.data.SYS
+import app.nookdm.chat.data.TIER_XP
 import app.nookdm.chat.data.newId
 import app.nookdm.chat.net.Gemini
 import app.nookdm.chat.net.Photos
 import app.nookdm.chat.net.at
 import app.nookdm.chat.net.str
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.math.max
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
@@ -75,6 +77,7 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
         if (rolling || repo.prefs.value.lastRoll == today) return
         rolling = true
         try {
+            val since = runCatching { ChronoUnit.DAYS.between(LocalDate.parse(repo.prefs.value.lastRoll), LocalDate.now()).toInt() }.getOrDefault(1).coerceIn(1, 30)
             repo.editPrefs { it.copy(lastRoll = today) }
             val now = now()
             val alone = repo.friends.isEmpty() && repo.incoming.isEmpty()
@@ -87,10 +90,13 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
             }
             restyle(now)
             for (f in repo.friends) {
+                val quiet = quietDays(f, now)
                 val pic = if (f.avatar.isEmpty()) withPicture(f) else f
                 repo.editPerson(f.id) { p ->
                     var q = p.copy(avatar = p.avatar.ifEmpty { pic.avatar }, credit = p.credit.ifEmpty { pic.credit })
-                    if (Life.event(p, now) == null && chance(.13)) World.data.events.pick().let { e -> q = q.copy(eventId = e.id, eventUntil = now + (e.days * DAY * between(.6, 1.3)).toLong()) }
+                    q = q.copy(xp = drift(q, quiet, since))
+                    if (Life.event(p, now) == null && chance(coldRisk(p, now))) q = q.copy(eventId = "sick", eventUntil = now + between(2 * DAY, 4 * DAY))
+                    else if (Life.event(p, now) == null && chance(.13)) World.data.events.pick().let { e -> q = q.copy(eventId = e.id, eventUntil = now + (e.days * DAY * between(.6, 1.3)).toLong()) }
                     if (Life.offDay(p, now) == null && chance(.06)) q = q.copy(offWhy = World.data.offDays.pick(), offUntil = now + between(8 * HOUR, 30 * HOUR))
                     evolve(q, now)
                 }
@@ -100,6 +106,12 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
             repo.dropOld(now)
         } finally { rolling = false }
     }
+
+    /** How long you haven't written to somebody. */
+    suspend fun quietDays(p: Person, now: Long): Int = ((now - maxOf(p.since, repo.db.messages().lastMine(p.id) ?: 0)) / DAY).toInt().coerceAtLeast(0)
+
+    /** Colds go round in the cold months, and between friends in one place. */
+    private fun coldRisk(p: Person, now: Long) = .006 + (if (Own.weather(p, now).temp < 9) .014 else .0) + if (repo.mutuals(p).any { it.tz == p.tz && Life.event(it, now)?.id == "sick" }) .1 else .0
 
     /** Custom statuses change a couple of times a day, by whatever is going on with someone. Nobody edits theirs while asleep. */
     suspend fun rotate() {
@@ -326,4 +338,18 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
         }
         return (chats + repo.incoming.filter { it.requestAt > now }.map { it.requestAt } + repo.outgoing.filter { it.verdict != "ignore" }.map { it.requestDue }).minOrNull()
     }
+}
+
+/** From this many quiet days on, people slowly drift apart. */
+const val DRIFT_AFTER = 6
+
+/**
+ * The points left after [quiet] days without a word from you, when the last look was [days] days ago. It's slow, about
+ * one in a hundred a day, and somebody you know never turns back into a stranger.
+ */
+fun drift(p: Person, quiet: Int, days: Int): Int {
+    val n = minOf(days, quiet - DRIFT_AFTER + 1)
+    if (n <= 0 || p.blocked || p.xp <= TIER_XP[1]) return p.xp
+    val rate = .01 * (mapOf("clingy" to 1.3, "chill" to .6)[p.attach] ?: 1.0)
+    return maxOf(TIER_XP[1], p.xp - Math.ceil(p.xp * rate * n).toInt())
 }

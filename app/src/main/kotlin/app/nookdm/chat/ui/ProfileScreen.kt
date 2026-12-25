@@ -61,10 +61,15 @@ import app.nookdm.chat.data.Person
 import app.nookdm.chat.data.Profile
 import app.nookdm.chat.data.Relation
 import app.nookdm.chat.data.SELF
+import app.nookdm.chat.data.SLANG
 import app.nookdm.chat.data.TIERS
 import app.nookdm.chat.data.TIER_XP
 import app.nookdm.chat.data.VAULT
 import app.nookdm.chat.data.Wearer
+import app.nookdm.chat.engine.Circle
+import app.nookdm.chat.engine.DRIFT_AFTER
+import app.nookdm.chat.engine.Own
+import app.nookdm.chat.engine.habits
 import app.nookdm.chat.engine.STATUS_NAME
 import app.nookdm.chat.engine.DEVICE
 import app.nookdm.chat.engine.CAPS
@@ -248,7 +253,7 @@ private fun TelegramProfile(b: Bits) {
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 30.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Avatar(b.p, 94.dp, animate = true); Spacer(Modifier.height(12.dp))
             Name(b.p, size = 22f, weight = FontWeight.SemiBold, color = Color.White, align = TextAlign.Center)
-            Txt(b.line.replaceFirstChar { it.lowercase() }, Modifier.padding(start = 24.dp, end = 24.dp, top = 2.dp), 14f, Color.White.copy(alpha = if (on) .95f else .72f), lines = 2, align = TextAlign.Center)
+            Txt(if (b.line in STATUS_NAME.values) b.line.lowercase() else b.line.replaceFirstChar { it.lowercase() }, Modifier.padding(start = 24.dp, end = 24.dp, top = 2.dp), 14f, Color.White.copy(alpha = if (on) .95f else .72f), lines = 2, align = TextAlign.Center)
             Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 17.dp), Arrangement.spacedBy(8.dp)) { for (a in b.actions) Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .14f)).clickable(role = Role.Button, onClick = a.go).padding(vertical = 9.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Icon(a.icon, null, Modifier.size(23.dp), Color.White); Txt(a.label, size = 12.5f, color = Color.White, weight = FontWeight.Medium, lines = 1) } }
         }
         TopIcons()
@@ -257,7 +262,7 @@ private fun TelegramProfile(b: Bits) {
     Part {
         @Composable fun Row2(v: String, k: String, rich: Boolean = false) { Column(Modifier.padding(vertical = 3.dp)) { Txt(v, size = 16f, color = s.bright, rich = rich); Txt(k, size = 13f, color = s.muted) } }
         if (b.friend?.nick?.isNotEmpty() == true) Row2(b.friend.name, "Name")
-        if (b.p.bio.isNotEmpty()) Row2(b.p.bio, "Bio", true); Row2("@${b.p.username}", "Username"); if (b.p.pronouns.isNotEmpty()) Row2(b.p.pronouns, "Pronouns"); if (b.person != null) Row2(Clock.theirs(b.person, x.now), "Local time")
+        if (b.p.bio.isNotEmpty()) Row2(b.p.bio, "Bio", true); Row2("@${b.p.username}", "Username"); if (b.p.pronouns.isNotEmpty()) Row2(b.p.pronouns, "Pronouns"); if (b.friend != null && Own.showsBirthday(b.friend)) Row2(Clock.date(Own.birthday(b.friend)), if (Own.birthdayIn(b.friend, x.now) == 0) "Birthday today" else "Birthday"); if (b.person != null) Row2(Clock.theirs(b.person, x.now), "Local time")
         Badges(b.p.badges)
     }
     NowPart(b); MediaPart(b); PeoplePart(b); SincePart(b); ManagePart(b)
@@ -293,6 +298,8 @@ fun DossierScreen(id: String) {
     val vault by remember(id) { g.repo.db.vault().watch(id) }.collectAsStateWithLifecycle(emptyList())
     val plans by remember(id) { g.repo.db.vault().watchPlans(id) }.collectAsStateWithLifecycle(emptyList())
     val lore by produceState(emptyList<Lore>(), id) { value = g.repo.lore().filter { it.a == id || it.b == id }.take(6) }
+    val seen by produceState(emptyList<String>(), id) { value = habits(g.repo.db.messages().recent(id, 200).asReversed()) }
+    val quiet by produceState(0, f) { value = g.social.quietDays(f, System.currentTimeMillis()) }
     val prompt by produceState("", f, vault) { value = g.engine.prompts.system(f, System.currentTimeMillis()) }
     var open by remember { mutableStateOf(false) }
     val p = f.role; val country = World.country(f.country); val minute = x.now
@@ -312,23 +319,33 @@ fun DossierScreen(id: String) {
             Sec("Place") { Kv("Country", country.name); Kv("Native language", country.lang); Kv("Time zone", f.tz); Kv("Voice", voiceFor(f)); Kv("Slang", country.note); Kv("Today", Life.holiday(f, minute)?.name ?: "") }
             Sec("Right now") {
                 Meter("Mood", Life.mood(f, minute), Idle); Meter("Energy", Life.energy(f, minute).toDouble(), Online)
-                Kv("Sleep", Life.sleep(f, minute).label + if (minute < f.afkUntil) ", away" else ""); Kv("Sleeps", "${Life.clock(f.bed)} to ${Life.clock(f.wake)}"); Kv("Doing", Life.busy(f, minute).ifEmpty { x.presence(f).line(minute).ifEmpty { "Nothing in particular" } }); Kv("Condition", f.cond.ifEmpty { "None" }); Kv("Under the surface", Life.offDay(f, minute) ?: "Nothing")
+                Kv("Sleep", Life.sleep(f, minute).label + if (minute < f.afkUntil) ", away" else ""); Kv("Sleeps", "${Life.clock(f.bed)} to ${Life.clock(f.wake)}"); Kv("Doing", Life.busy(f, minute).ifEmpty { x.presence(f).line(minute).ifEmpty { "Nothing in particular" } }); Kv("Condition", f.cond.ifEmpty { "None" }); Kv("Under the surface", Life.offDay(f, minute) ?: "Nothing"); Kv("Left from yesterday", Life.hangover(f, minute) ?: "Nothing"); Kv("Weather", Own.weatherText(f, minute))
                 Kv("Reply", if (f.holdUntil > minute && f.awaiting) "${if (f.readHold) "Left you on read, back" else "Waiting"} around ${Clock.time(f.holdUntil)}" else if (f.awaiting) "About to answer" else "Nothing pending")
                 val each = { d: Int -> if (d == 0) "Never" else "Every $d days or so" }
                 Kv("New picture", each(u.graph.social.picDays(f))); Kv("New bio", each(u.graph.social.bioDays(f)))
                 if (s.id in STORY_THEMES) Kv("Stories", u.graph.stories.habit(f).let { if (it == .0) "Never posts any" else "On ${(it * 100).roundToInt()}% of days" })
             }
             Sec("Week, in their time") { val days = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"); Life.week(f).forEachIndexed { i, l -> Kv(days[i] + if (i == Life.day(f, minute)) " (today)" else "", l.joinToString("\n") { "${Life.clock(it.from)}–${Life.clock(it.to)} ${it.what}" }.ifEmpty { "Free" }) } }
-            Sec("Trust") { val t = f.tier; val next = TIER_XP.getOrNull(t + 1); Txt("**${TIERS[t]}**", rich = true); Bar(if (next == null) 1f else (f.xp - TIER_XP[t]) / (next - TIER_XP[t]).toFloat(), s.accent); Txt((if (next != null) "${next - f.xp} points to ${TIERS[t + 1]}." else "As close as it gets.") + " Attachment: ${f.attach}.", size = 14f, color = s.soft) }
+            Sec("Their own life") {
+                val arc = Own.arc(f, minute); val trip = Own.journey(f, minute)
+                Kv("Storyline", arc?.let { it.step.note + if (it.over) " (this is how it ended)" else "" } ?: "Nothing big going on")
+                if (arc != null) Lines(arc.before.map { it.note }, "This is how it starts.")
+                Kv("Birthday", Clock.date(Own.birthday(f)) + (Own.birthdayIn(f, minute)?.let { if (it == 0) ", today" else if (it == 1) ", tomorrow" else if (it == -1) ", yesterday" else "" } ?: ""))
+                Kv("Trip", trip?.let { "${it.to}, ${it.why}. " + if (it.on(minute)) "Back ${Clock.soon(it.until)}" else if (it.from > minute) "Leaves ${Clock.soon(it.from)}" else "Just got back" } ?: "None planned")
+            }
+            Sec("Trust") { val t = f.tier; val next = TIER_XP.getOrNull(t + 1); Txt("**${TIERS[t]}**", rich = true); Bar(if (next == null) 1f else (f.xp - TIER_XP[t]) / (next - TIER_XP[t]).toFloat(), s.accent); Txt((if (next != null) "${next - f.xp} points to ${TIERS[t + 1]}." else "As close as it gets.") + " Attachment: ${f.attach}.", size = 14f, color = s.soft); if (f.relation == Relation.FRIEND) Txt(if (quiet >= DRIFT_AFTER) "You haven't written in $quiet days, so you're slowly drifting apart." else "Drifts apart after $DRIFT_AFTER quiet days.", size = 14f, color = s.soft) }
             Sec("Life events and follow-ups") {
                 Txt(Life.event(f, minute)?.note ?: "No active event.", size = 14f)
                 Lines(plans.map { "\"${it.text}\", asks ${if (it.at > minute) "around ${Clock.soon(it.at)}" else "next time"}" }, "No follow-ups planned.")
                 if (f.relation == Relation.FRIEND) Txt(if (x.settings.pings && !f.blocked) "May text first after ${Clock.soon(f.nextPingAt)}." else "Won't text first.", size = 14f, color = s.soft)
             }
             Sec("Memory vault, " + (mapOf("sharp" to "sharp", "normal" to "ordinary", "scatter" to "scatterbrained")[f.memory] ?: f.memory)) { for (k in VAULT + SELF) { Txt(if (k == SELF) "said about themselves" else k, Modifier.padding(top = 4.dp), 13f, s.soft, FontWeight.Bold); Lines(vault.filter { it.kind == k }.map { it.text }, "Empty") } }
+            Sec("What they notice about you") { Lines(seen.map { it.replaceFirstChar(Char::uppercase) }, "Nothing yet."); Kv("Words from you", vault.filter { it.kind == SLANG }.joinToString { it.text }.ifEmpty { "None yet" }) }
             Sec("Connections") {
                 val mu = x.mutuals(f)
                 if (mu.isEmpty()) Txt("No mutual friends.", size = 14f, color = s.muted) else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { for (m in mu) Row(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .08f)).clickable { u.dossier(m.id) }.padding(start = 4.dp, end = 13.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Avatar(m, 26.dp, deco = false); Txt(m.shown, size = 14f, color = s.bright) } }
+                for (m in mu) Circle.feud(f, m, minute)?.let { Txt((if (it.over) "Just made up with ${m.name}: " else "Not talking to ${m.name}: ") + it.text, size = 14f, color = s.text) }
+                for (m in mu) Circle.meet(f, m, minute)?.let { Txt("With ${m.name}, ${Clock.soon(it.at)}: ${it.what}" + if (it.off) " (falls through)" else "", size = 14f, color = s.text) }
                 for (l in lore) Txt((if (l.tell) "${x.name(l.a)} told ${x.name(l.b)}: " else "") + l.text, size = 14f, color = s.soft)
             }
             Sec("System prompt") { Txt(if (open) "Hide the full prompt" else "Show the full hidden prompt", Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 5.dp), color = s.bright, weight = FontWeight.SemiBold); if (open) SelectionContainer { Text(prompt, color = s.soft, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace) } }

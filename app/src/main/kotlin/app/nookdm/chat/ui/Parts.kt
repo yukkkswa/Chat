@@ -122,6 +122,7 @@ object Clock {
     fun row(ts: Long, now: Long, theme: String): String = when { theme == "signal" && now - ts < MINUTE -> "Now"; theme == "signal" && now - ts < HOUR -> "${(now - ts) / MINUTE}m"; days(ts, now) == 0L -> time(ts); days(ts, now) == 1L && theme != "telegram" -> "Yesterday"; days(ts, now) in 1L..5L -> at(ts).format(f("EEE")); at(ts).year == at(now).year -> at(ts).format(f("MMM d")); else -> at(ts).format(f("M/d/yy")) }
     fun ago(ts: Long, now: Long): String { val d = now - ts; return when { d < MINUTE -> "now"; d < HOUR -> "${d / MINUTE}m"; d < DAY -> "${d / HOUR}h"; d < 7 * DAY -> "${d / DAY}d"; else -> at(ts).format(f("MMM d")) } }
     fun theirs(p: Person, now: Long, seconds: Boolean = false): String = p.local(now).format(f((if (use24) "HH:mm" else "h:mm") + (if (seconds) ":ss" else "") + (if (use24) "" else " a")))
+    fun date(d: java.time.LocalDate): String = d.format(f("MMM d"))
     fun theirDay(p: Person, now: Long): String = p.local(now).format(f("EEEE"))
 }
 

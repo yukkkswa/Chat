@@ -68,6 +68,9 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatId = :chat AND pinned = 1 ORDER BY ts DESC") fun pinned(chat: String): Flow<List<Message>>
     @Query("SELECT * FROM messages WHERE chatId = :chat AND sender != 'sys' AND deleted = 0 AND text LIKE '%' || :q || '%' ESCAPE '\\' ORDER BY ts DESC LIMIT 200") suspend fun find(chat: String, q: String): List<Message>
     @Query("SELECT * FROM messages WHERE accountId = :account AND sender != 'sys' AND deleted = 0 AND text LIKE '%' || :q || '%' ESCAPE '\\' ORDER BY ts DESC LIMIT 20") suspend fun findAll(account: String, q: String): List<Message>
+    @Query("SELECT * FROM messages WHERE chatId = :chat AND pinned = 1 AND deleted = 0 ORDER BY ts DESC LIMIT 3") suspend fun pins(chat: String): List<Message>
+    @Query("SELECT MAX(ts) FROM messages WHERE chatId = :chat AND sender = 'me'") suspend fun lastMine(chat: String): Long?
+    @Query("SELECT * FROM messages WHERE chatId = :chat AND sender = 'me' AND deleted = 0 AND ts < :before AND length(text) BETWEEN 18 AND 200 ORDER BY RANDOM() LIMIT 12") suspend fun old(chat: String, before: Long): List<Message>
     @Query("SELECT * FROM messages WHERE chatId = :chat AND media IS NOT NULL ORDER BY ts DESC LIMIT 60") fun media(chat: String): Flow<List<Message>>
     @Query("SELECT * FROM messages WHERE accountId = :account AND ts > :since AND deleted = 0 AND media LIKE '%\"type\":\"poll\"%'") suspend fun polls(account: String, since: Long): List<Message>
     @Query("SELECT * FROM messages WHERE id = :id") fun watch(id: String): Flow<Message?>

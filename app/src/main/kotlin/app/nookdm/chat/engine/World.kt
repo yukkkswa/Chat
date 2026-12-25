@@ -34,6 +34,7 @@ data class WorldData(
     val retention: Map<String, String>, val names: List<String>, val words: Map<String, List<String>>, val smallCaps: Map<String, String>, val pronouns: List<String>,
     val bios: Map<String, List<String>>, val offDays: List<String>, val tracks: Map<String, List<Track>>, val holidays: List<HolidayRule>,
     val jokeNames: List<String>, val nameEmoji: Map<String, List<String>>, val statuses: Map<String, List<String>>, val shares: Map<String, List<Share>>,
+    val arcs: List<Plot>, val dramas: List<String>, val meets: Map<String, List<String>>, val trips: List<String>, /** Per time zone: the coldest and warmest month, the day it is warmest and the share of wet days. */ val climate: Map<String, List<Double>>,
 )
 
 fun chance(p: Double): Boolean = Random.nextDouble() < p
@@ -75,9 +76,10 @@ object World {
 }
 
 val Person.role: Persona get() = World.persona(persona)
-val Person.zone: ZoneId get() = zoneOf(tz)
+/** The zone they are in. On a trip that is not the one they live in. */
+fun Person.zoneAt(ts: Long): ZoneId = zoneOf(Own.trip(this, ts)?.tz ?: tz)
 fun zoneOf(tz: String): ZoneId = runCatching { ZoneId.of(tz) }.getOrDefault(ZoneId.systemDefault())
-fun Person.local(ts: Long): ZonedDateTime = Instant.ofEpochMilli(ts).atZone(zone)
+fun Person.local(ts: Long): ZonedDateTime = Instant.ofEpochMilli(ts).atZone(zoneAt(ts))
 fun Person.wpm(): Int = Math.round(role.fp.wpm * (.92 + hash(id + "wpm") * .16)).toInt()
 
 private val BANNED = Regex("shadow|slay|gam(er|ing)|dark|wolf|killer|sniper|ninja|dragon|legend|phantom|reaper|savage|toxic|(^|[^a-z])pro([^a-z]|$)|xx|\\d{3,}", RegexOption.IGNORE_CASE)

@@ -5,6 +5,10 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
 import app.nookdm.chat.audio.*
 import app.nookdm.chat.data.*
 import app.nookdm.chat.engine.Call
@@ -42,13 +46,15 @@ abstract class Shots(private val theme: String) {
     private fun warm() { val b = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888); b.copyPixelsToBuffer(java.nio.ByteBuffer.allocate(4)); b.recycle() }
 
     protected fun start() {
-        warm(); rule.mainClock.autoAdvance = false
+        app.nookdm.chat.engine.Own.still = true; warm(); rule.mainClock.autoAdvance = false
         until("the first look for a backup") { graph.welcome.value != Welcome.Checking }
         runBlocking { graph.restore(Demo.backup(theme)) }; shot("a0claim"); runBlocking { graph.auth.signUp(NewAccount("sam.wise@example.com", "samwise", "Sam", "not-a-real-one", claim = true)); graph.repo.editDevice { it.copy(lastSeenVersion = BuildConfig.VERSION_NAME, autosave = false) } }
         rule.activity.runOnUiThread { rule.activity.setContent { NookRoot(rule.activity.graph, MutableStateFlow(""), { ui = it }) {} } }
         until("the app") { ::ui.isInitialized && ui.graph.repo.lasts.value.size == 5 }
         settle(1500)
     }
+    /** Scrolls until [text] is near the top. The usual helper needs a clock that runs by itself. */
+    protected fun reveal(text: String) { val y = rule.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y; rule.onAllNodes(hasScrollAction()).onFirst().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, y - 400f) }; settle(1500) }
     protected fun go(f: Ui.() -> Unit) { rule.runOnUiThread { ui.f() }; settle() }
 
     @Test open fun main() {
@@ -94,7 +100,7 @@ abstract class Shots(private val theme: String) {
 
 @RunWith(RobolectricTestRunner::class) class TelegramShots : Shots("telegram") {
     override fun more() {
-        go { go(Ui.FRIENDS) }; shot("7friends"); for (p in listOf("account", "look")) { go { home(); page(p) }; shot("page-$p") }
+        go { profile("theo") }; shot("4birthday"); go { home(); go(Ui.FRIENDS) }; shot("7friends"); for (p in listOf("account", "look")) { go { home(); page(p) }; shot("page-$p") }
         go { home(); show(Sheet.EditMe) }; shot("7edit"); go { closeAll(); addFriend() }; shot("8add"); for (k in listOf(Catalog.BANNER, Catalog.PLATE, Catalog.BADGE, Catalog.FX)) { go { home(); go(Ui.STORE); storeTab = k }; shot("store-$k") }
         door()
     }
@@ -107,6 +113,8 @@ abstract class Shots(private val theme: String) {
         go { home(); go(Ui.FRIENDS) }; shot("7friends")
         for (p in listOf("keys", "look", "notif")) { go { home(); page(p) }; shot("page-$p") }
         go { home(); dossier("maya") }; shot("8dossier")
+        app.nookdm.chat.engine.Dev.unlock(); for (s in app.nookdm.chat.engine.Scene.entries) app.nookdm.chat.engine.Dev.toggle("maya", s)
+        go { home(); dossier("maya") }; reveal("Their own life"); shot("8life"); reveal("What they notice about you"); shot("8notice"); go { home(); page("dev") }; reveal("Storyline"); shot("8scenes"); app.nookdm.chat.engine.Dev.reset()
         go { home(); show(Sheet.Inspect(Catalog.find(Catalog.DECO, "arc")!!)) }; shot("9inspect")
         go { closeAll(); show(Sheet.Spin(Catalog.cases[0])) }; shot("9case")
         go { closeAll(); show(Sheet.WhatsNew) }; shot("9new")

@@ -20,7 +20,7 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 | --- | --- |
 | `NookApp.kt` | `Graph`, the hand-made dependency graph, and the glue between engine, sounds and notifications |
 | `data/` | Room entities and DAOs, `Repo` (StateFlows over the account that is logged in), `Auth` (`AuthRepository`, accounts, password hashing), preferences, key encryption, `Backup` and `Legacy` (v1 and v2 import) |
-| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `TestCall` (voice call), `Stories` |
+| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Own` (storylines, trips, birthdays, weather) and `Circle` (fights and plans between friends), `Habits` (what friends notice, words that rub off), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `TestCall` (voice call), `Stories` |
 | `net/` | Gemini, its Live API for calls (`LiveSocket`), its voices (`Speech`), KLIPY, Pexels, Unsplash. `Hosts` lets tests use a local server |
 | `backup/` | Automatic copy through MediaStore, v2 WebView import |
 | `audio/` | Sound packs made from PCM with `AudioTrack`, `CallAudio` (microphone and speaker of a call) and `VoiceNotes` (makes, caches and plays them) |
@@ -97,8 +97,13 @@ A yellow (`#FFD21F`) watcher on black (`#0B0B0D`), one shape with two holes for 
 ## Friends
 
 - Nobody can edit a friend, except in Developer Mode. People can give a nickname, mute, block, gift and remove.
-- Trust goes Stranger, Acquaintance, Friend, Close Friend, over days.
+- Trust goes Stranger, Acquaintance, Friend, Close Friend, over days. After `DRIFT_AFTER` quiet days it slowly falls again, but never back to Stranger.
 - The faint "i" in the corner of a profile opens the dossier, with everything hidden about that friend. Keep it easy to miss. Anything new that is hidden about a friend belongs there.
+- `Own` and `Circle` work everything out from IDs and dates and store nothing, so both sides of a fight agree and it never matters how often the app wakes up. Their texts are in `world.json`. Tests set `Own.still` to switch them off, and `Scene` in Developer Mode switches single things on.
+- On a trip a friend is in another time zone. Use `zoneAt(ts)` or `local(ts)`, never `tz`, for what their clock says.
+- The weather is invented. Whoever lives in the phone's own time zone only gets the season, because the real window would prove them wrong.
+- Words that rubbed off are memories of the kind `SLANG`. A plan with a group's ID is something that group agreed on.
+- Old messages come back through `oldLine`, which leaves out anything heavy, serious or private. Keep it that way.
 - All characters are adults, flirting is never explicit, and the crisis rule in the prompt stays.
 
 ### No AI tells

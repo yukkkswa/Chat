@@ -16,9 +16,11 @@ const val MINUTE = 60_000L
 const val HOUR = 60 * MINUTE
 const val DAY = 24 * HOUR
 
-val VAULT = listOf("facts", "likes_dislikes", "inside_jokes", "life_events", "user_mentions")
+val VAULT = listOf("facts", "likes_dislikes", "inside_jokes", "life_events", "user_mentions", "birthday")
 /** What a friend has said about their own life, so they stay consistent. */
 const val SELF = "self"
+/** Words of yours that rubbed off on a friend. */
+const val SLANG = "slang"
 val TIERS = listOf("Stranger", "Acquaintance", "Friend", "Close Friend")
 val TIER_XP = listOf(0, 25, 90, 220)
 

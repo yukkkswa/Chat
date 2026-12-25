@@ -17,6 +17,7 @@ import app.nookdm.chat.data.Reaction
 import app.nookdm.chat.data.Reply
 import app.nookdm.chat.data.Repo
 import app.nookdm.chat.data.SELF
+import app.nookdm.chat.data.SLANG
 import app.nookdm.chat.data.SYS
 import app.nookdm.chat.data.Story
 import app.nookdm.chat.data.VAULT
@@ -119,7 +120,8 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         else {
             val urgent = HEAVY.containsMatchIn(text)
             repo.editPerson(chatId) { p ->
-                addXp(p, 1).copy(awaiting = !p.blocked, pings = 0, sinceMem = p.sinceMem + 1, greeted = true).let { q ->
+                val wish = Own.birthdayIn(p, now) == 0 && WISHES.containsMatchIn(text)
+                addXp(if (wish) shiftMood(p, 10.0, now) else p, if (wish) 4 else 1).copy(awaiting = !p.blocked, pings = 0, sinceMem = p.sinceMem + 1, greeted = true).let { q ->
                     if (urgent) q.copy(holdUntil = 0, gnUntil = 0, afkUntil = 0, readHold = false, wokenUntil = if (Life.sleep(q, now) == Sleep.ASLEEP) now + HOUR else q.wokenUntil) else q
                 }
             }
@@ -155,7 +157,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     }
 
     private fun shiftMood(p: Person, d: Double, now: Long): Person {
-        val base = 60 + (p.mood - 60) * Math.exp(-(now - p.moodTs).coerceAtLeast(0) / (18.0 * HOUR))
+        val base = 60 + (p.mood - 60) * Math.exp(-(now - p.moodTs).coerceAtLeast(0) / ((if (p.mood < 60) Life.SOUR else Life.SWEET) * HOUR))
         return p.copy(mood = (base + d).coerceIn(0.0, 100.0), moodTs = now)
     }
 
@@ -178,7 +180,10 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             t = from + (between(a, b) * slow / Dev.boost).toLong()
             if (if (c is Person) Life.sleep(c, t) != Sleep.ASLEEP else repo.members(c as Group).any { Life.sleep(it, t) == Sleep.AWAKE }) break
         }
-        return if (c is Person) (repo.db.vault().plans(c.id).map { it.at }.filter { it > from } + t).min() else t
+        val dates = repo.db.vault().plans(c.id).map { it.at }.filter { it > from }.toMutableList()
+        // Your birthday, at some point in the day, if they know when it is.
+        if (c is Person) prompts.birthdayOf(repo.db.vault().of(c.id))?.let { (m, d) -> runCatching { LocalDate.now().let { n -> listOf(n, n.plusYears(1)).map { y -> LocalDate.of(y.year, m, d) } }.map { dayAt(it, 0, 9 + hash("${c.id}wish") * 9) }.first { it > from } }.getOrNull()?.let { dates += it } }
+        return (dates + t).min()
     }
 
     suspend fun addPlan(id: String, text: String, at: Long) {
@@ -294,7 +299,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     }
 
     // ---------- one small human thing per reply ----------
-    private class Moment(val text: String = "", val afk: String = "", val song: Boolean = false, val link: Share? = null, /** The message of yours their first bubble answers. */ val quote: Message? = null, val slip: Boolean = false, val poll: Boolean = false, /** The story of yours they answer. */ val story: Story? = null)
+    private class Moment(val text: String = "", val afk: String = "", val song: Boolean = false, val link: Share? = null, /** The message of yours their first bubble answers. */ val quote: Message? = null, val slip: Boolean = false, val poll: Boolean = false, /** The story of yours they answer. */ val story: Story? = null, /** They start on something else afterwards and give up. */ val nvm: Boolean = false)
     private fun short(m: Message) = prompts.plain(m).take(90)
 
     private fun linkMoment(p: Person): Moment {
@@ -348,6 +353,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         val e = Life.energy(p, now)
         val busy = Life.busy(p, now)
         if (sleep == Sleep.SLEEPY && now > p.wokenUntil && night != null && night.at < night.bed + .8 && chance(.25)) return Moment("You are going to bed now. Say so in your own way and end with [GN].")
+        if (DROP_ASKED.matches(said.trim()) && log.lastOrNull { !it.mine }?.text?.let(DROPPED::matches) == true) return Moment(if (chance(.6)) "You were typing something and dropped it, and they ask what it was. Wave it off in a few words. You're not telling." else "You were typing something and dropped it, and they ask what it was. Tell them after all. It's something small and a bit silly.")
         if (asksForPicture(said)) return Moment("They want a picture. You won't send one: ${picExcuse(p, now)}. Say it in a few words of your own, like: cant send a pic rn")
         log.takeLast(9).lastOrNull { it.media?.type == Media.MUSIC && it.sender == p.id }?.let { song ->
             val after = log.filter { it.mine && it.ts > song.ts }
@@ -363,6 +369,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         // With several messages waiting, people often answer one of them and quote it.
         if (mine.size > 1 && chance(.38)) mine.dropLast(if (mine.size > 2) 1 else 0).filter { it.text.length > 3 }.randomOrNull()?.let { return Moment("You answer only this message of theirs: \"${short(it)}\". The app shows it quoted above your reply, so don't repeat it.", quote = it) }
         if (log.size > 16 && chance(.03)) log.dropLast(10).filter { it.mine && !it.deleted && it.text.length > 14 }.randomOrNull()?.let { return Moment("You scrolled up and answer something they said a while ago: \"${short(it)}\". The app shows it quoted above your reply. Skip their last message or give it one word after a |||.", quote = it) }
+        if (p.tier > 0) aside(p, now)?.let { return it }
         val x = Random.nextDouble()
         if (log.count { now - it.ts < 40 * MINUTE } > 6 && x < .035) {
             val kind = if (p.role.fp.device == "phone") listOf("battery", "battery", "brb", "brb").pick() else listOf("wifi", "brb", "brb").pick()
@@ -388,6 +395,45 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 else -> ""
             },
         )
+    }
+
+    /** Now and then something older comes up: an old message, a wrong memory, a habit of yours or a pin. */
+    private suspend fun aside(p: Person, now: Long): Moment? {
+        val x = Random.nextDouble()
+        val after = "Answer them first in a few words, then |||, then this. "
+        return when {
+            x < .035 -> prompts.memoryLane(p, now)?.let { after + it }
+            x < .06 -> prompts.wrongMemory(p, now)?.let { after + it }
+            x < .085 -> habits(recent(p.id, 200)).randomOrNull()?.let { "You noticed that $it. Tease them about it in a few words, if this is at all the moment for it." }
+            x < .097 -> repo.db.messages().pins(p.id).firstOrNull()?.let { "${after}You just saw the pinned message in this chat again: \"${short(it)}\". Say something about it, in a few words." }
+            else -> null
+        }?.let { Moment(it) }
+    }
+
+    /** Dots, nothing, dots again, and then only this. Whatever it was, they thought better of it. */
+    private suspend fun giveUp(id: String, p: Person) {
+        pause(between(2500.0, 7000.0))
+        val s = slot(id)
+        if (!Dev.noTyping) for (i in 0..Random.nextInt(2)) {
+            if (s.again) return // you wrote, so that gets answered instead
+            typing(id, id); pause(between(3500.0, 9000.0)); stopped(id, id); pause(between(1500.0, 5000.0))
+        }
+        // Sometimes the dots just stop, and that was it.
+        if (!s.again && (Dev.on || chance(.6))) receive(id, p, dropped(p))
+    }
+
+    /** You pinned something a friend wrote. Some of them have something to say about that. */
+    fun pinned(m: Message): Job = scope.launch {
+        val p = repo.friend(m.sender) ?: return@launch
+        val s = slot(m.chatId)
+        val c = repo.chat(m.chatId) ?: return@launch
+        if (p.blocked || c.awaiting || s.job?.isActive == true || repo.keys.value.gemini.isBlank() || Life.sleep(p, now()) == Sleep.ASLEEP || !chance(if (p.tier > 0) .4 else .15)) return@launch
+        s.job = scope.launch {
+            pause(between(5000.0, 20000.0))
+            val what = short(m)
+            if (c is Group) runGroup(c.id, true, p, "USER just pinned something ${p.name} wrote: \"$what\". ${p.name} says something about that, very short.")
+            else run(p.id, "(app information: they just pinned your message \"$what\" in this chat. One very short reaction to being pinned.)", null, Moment())
+        }
     }
 
     // ---------- one friend answering ----------
@@ -441,6 +487,11 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 Force.LINK -> run(id, first, null, linkMoment(p))
                 Force.EDIT -> run(id, first, null, Moment(slip = true))
                 Force.POLL -> if (pollsIn(repo.settings.theme, false)) run(id, first, null, Moment(POLL_LINE, poll = true)) else repo.groups.value.values.firstOrNull { id in it.members }?.let { runGroup(it.id, true, p) }
+                Force.NVM -> run(id, first, null, Moment(nvm = true))
+                Force.CALLBACK -> run(id, first, null, Moment(prompts.memoryLane(p, now()) ?: "Bring up something from earlier in this chat."))
+                Force.WRONG_MEMORY -> run(id, first, null, Moment(prompts.wrongMemory(p, now()) ?: "Bring up something they said and get one harmless detail wrong, sure of yourself."))
+                Force.HABIT -> run(id, first, null, Moment("You noticed that ${habits(recent(id, 200)).randomOrNull() ?: "they always write to you at the same time of day"}. Tease them about it in a few words."))
+                Force.SIDE -> repo.groups.value.values.firstOrNull { id in it.members }.let { g -> if (g == null) run(id, first, null, Moment()) else run(id, prompts.aside(g, recent(g.id, 5).filter { it.sender != SYS }, feudIn(g)), null, Moment()) }
                 Force.STORY, Force.LOOK -> {} // Not something they write in a chat. Stories and Social do these.
                 Force.GOSSIP -> run(id, lore?.let { prompts.gossip(it) } ?: first, null, Moment())
             }
@@ -589,6 +640,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             if (!sayBubble(id, p, b, heavy, false, if (i == 0) quote else null, slip = moment.slip && i == 0)) break
             if (i < r.bubbles.size - 1) pause(between(150.0, 500.0))
         }
+        if (moment.nvm || !nudge && !heavy && !s.again && p.tier > 0 && r.bubbles.isNotEmpty() && !r.gn && moment.afk.isEmpty() && signals.openChat == id && chance(.03)) giveUp(id, p)
         s.delivering = false
         quiet(id)
         repo.editChat(id, awaiting = false)
@@ -630,7 +682,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     }
 
     // ---------- group chats: one call writes the round, delivery takes turns ----------
-    private suspend fun runGroup(id: String, nudge: Boolean, host: Person? = null): Boolean {
+    private suspend fun runGroup(id: String, nudge: Boolean, host: Person? = null, note: String = ""): Boolean {
         val g = repo.group(id) ?: return false
         val log = recent(id)
         val s = slot(id)
@@ -643,8 +695,8 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             val named = up.filter { p -> p.username in last || p.shown.trim().length > 2 && Regex("(^|\\W)${Regex.escape(p.shown.trim().lowercase())}($|\\W)").containsMatchIn(last) }
             val speakers = (listOfNotNull(host) + named + up).distinct().take(max(named.size, 1 + Random.nextInt(min(4, up.size))))
             val open = log.takeLast(12).lastOrNull { it.media?.type == Media.POLL && !it.deleted }?.takeIf { m -> speakers.any { it.id !in m.media?.poll?.voters.orEmpty() } }
-            val asks = host ?: speakers.first().takeIf { open == null && !heavy && it.tier > 0 && chance(if (nudge) .12 else .02) }
-            val raw = waiting(id, speakers.take(1 + Random.nextInt(3)).map { it.id }, between(800.0, 2500.0)) { gemini.ask(prompts.group(g, speakers, nudge, !nudge && serious(log), now, open, asks), prompts.contents(id, true, log, if (nudge) "(app information: the chat has been quiet)" else "", files::base64), json = true) }
+            val asks = host?.takeIf { note.isEmpty() } ?: speakers.first().takeIf { open == null && note.isEmpty() && !heavy && it.tier > 0 && chance(if (nudge) .12 else .02) }
+            val raw = waiting(id, speakers.take(1 + Random.nextInt(3)).map { it.id }, between(800.0, 2500.0)) { gemini.ask(prompts.group(g, speakers, nudge, !nudge && serious(log), now, open, asks, note), prompts.contents(id, true, log, if (nudge) "(app information: the chat has been quiet)" else "", files::base64), json = true) }
             val j = looseJson(raw)
             val lines = ((j as? JsonArray) ?: j.at("messages").items()).mapNotNull { x ->
                 val who = x.at("who").str().removePrefix("@").lowercase()
@@ -657,6 +709,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 Line(p, t, if (re.length < 3) null else log.dropLast(1).lastOrNull { !it.deleted && it.sender != p.id && it.text.lowercase().startsWith(re) }?.let { Reply(it.id, it.sender, previewOf(it).take(160)) }, vote, poll)
             }.take(6)
             if (lines.isEmpty()) throw ApiError("empty", "No reply came through.")
+            ((j as? JsonArray) ?: j.at("messages").items()).firstNotNullOfOrNull { x -> x.at("plan").let { v -> v.at("what").str().trim().take(80).takeIf { it.isNotEmpty() }?.to(v.at("day").str()) } }?.let { (what, day) -> groupPlan(id, what, day) }
             s.errorAt = 0
             s.delivering = true
             s.again = false
@@ -683,9 +736,38 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             quiet(id)
             repo.editChat(id, awaiting = s.again)
             if (s.again) { s.again = false; s.job = null; schedule(id) }
+            else if (!heavy && !serious(log)) sideTalk(g, up)
             return true
         } catch (e: CancellationException) { quiet(id); throw e }
         catch (e: Exception) { failed(id, e, nudge); return false }
+    }
+
+    private fun feudIn(g: Group): Feud? {
+        val m = repo.members(g)
+        return m.flatMapIndexed { i, a -> m.drop(i + 1).filter { b -> repo.mutuals(a).any { it.id == b.id } }.mapNotNull { b -> Circle.feud(a, b, now()) } }.firstOrNull { !it.over }
+    }
+
+    /** Somebody from the group writes to you alone about what was just said there. Likelier while two of them are fighting. */
+    private fun sideTalk(g: Group, up: List<Person>) {
+        val f = feudIn(g)
+        if (!repo.settings.pings || !chance(if (f != null) .22 else .05)) return
+        val p = up.filter { it.tier > 0 && it.greeted && !it.awaiting && slot(it.id).job?.isActive != true }.sortedByDescending { f?.has(it.id) == true }.firstOrNull() ?: return
+        slot(p.id).job = scope.launch {
+            pause(between(8000.0, 60_000.0))
+            val l = recent(g.id, 6).filter { it.sender != SYS && !it.deleted }.takeLast(5)
+            if (l.any { it.sender != p.id } && repo.friend(p.id)?.awaiting == false) run(p.id, prompts.aside(g, l, f), null, Moment())
+        }
+    }
+
+    /** The group agreed on a day, so they come back to it then. */
+    private suspend fun groupPlan(id: String, what: String, day: String) {
+        val d = runCatching { LocalDate.parse(day) }.getOrNull() ?: return
+        val today = LocalDate.now()
+        if (d.isBefore(today) || d.isAfter(today.plusDays(21)) || repo.db.vault().plans(id).size >= 2) return
+        val at = dayAt(d, 0, between(18.0, 20.5))
+        if (at < now() + HOUR) return
+        repo.addPlan(Plan(personId = id, text = what, at = at))
+        repo.editGroup(id) { it.copy(nextPingAt = min(it.nextPingAt, at)) }
     }
     private class Line(val who: Person, val text: String, val reply: Reply?, val vote: Int, val poll: Media?)
 
@@ -695,17 +777,23 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         val now = now()
         val log = recent(id, 28).filter { it.sender != SYS && !it.deleted }.joinToString("\n") { "${if (it.mine) "USER" else "FRIEND"}: ${prompts.plain(it)}" }
         val have = repo.db.vault().of(id)
-        val o = try { gemini.askJson(prompts.memory(p, have.filter { it.kind != SELF }, log, now), model = Gemini.LITE) }
+        val o = try { gemini.askJson(prompts.memory(p, have.filter { it.kind != SELF && it.kind != SLANG }, log, now), model = Gemini.LITE) }
         catch (e: ApiError) { repo.editPerson(id) { it.copy(memAt = 4) }; return } // quiet background work, tried again a few messages later
         if (o == null || repo.friend(id) == null) return
         val known = have.mapTo(HashSet()) { it.text.lowercase() }
         fun fresh(k: String) = o.at(k).items().map { it.str().trim().take(140) }.filter { it.isNotEmpty() && known.add(it.lowercase()) }.take(2).map { Memory(personId = id, kind = k, text = it, ts = now) }
-        val new = VAULT.flatMap(::fresh)
+        val new = (VAULT - "birthday").flatMap(::fresh)
         repo.remember(new + fresh(SELF), MAX_MEMORIES)
         for (x in o.at("plans").items().take(3)) {
             val d = runCatching { LocalDate.parse(x.at("day").str()) }.getOrNull() ?: continue
             if (!d.isBefore(LocalDate.now()) && d.isBefore(LocalDate.now().plusDays(90))) addPlan(id, x.at("t").str(), dayAt(d, 0, between(17.0, 21.0)))
         }
+        Regex("^(\\d\\d)-(\\d\\d)$").find(o.at("birthday").str().trim())?.let { m ->
+            if (prompts.birthdayOf(have) == null && runCatching { LocalDate.of(2024, m.groupValues[1].toInt(), m.groupValues[2].toInt()) }.isSuccess) { repo.remember(listOf(Memory(personId = id, kind = "birthday", text = "Their birthday is ${m.value}", ts = now)), MAX_MEMORIES); repo.editPerson(id) { it.copy(nextPingAt = min(it.nextPingAt, rollPing(it, now))) } }
+        }
+        // One word every few days at most, and three in all.
+        val picked = have.filter { it.kind == SLANG }
+        if (p.tier > 1 && picked.size < 3 && picked.none { now - it.ts < 5 * DAY }) rubsOff(p, recent(id, 200), picked.mapTo(HashSet()) { it.text })?.let { repo.remember(listOf(Memory(personId = id, kind = SLANG, text = it, ts = now)), 3) }
         gossip(p, new.filter { it.kind != "inside_jokes" }.map { it.text }, now)
     }
 
@@ -736,7 +824,10 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 if (c.pings >= 3 * Dev.boost) { repo.editChat(c.id, nextPingAt = next); continue } // three unanswered in a row is enough
                 var ok = false
                 val job = scope.launch {
-                    ok = if (p == null) runGroup(c.id, true)
+                    ok = if (p == null) {
+                        val plan = prompts.duePlan(repo.db.vault().plans(c.id), now)
+                        runGroup(c.id, true, note = plan?.let { "The group said they'd do this around now: \"${it.text}\". Somebody brings it up. One is late, one forgot, one has an excuse. It can still happen or fall apart. USER may join in by writing here." }.orEmpty()).also { if (it && plan != null) repo.dropPlan(plan) }
+                    }
                     else { val (text, plan) = prompts.nudge(p, if (!first) Nudge.REGULAR else if (p.asked) Nudge.ACCEPTED else Nudge.FIRST, now); run(p.id, text, plan) }
                 }
                 slot.job = job

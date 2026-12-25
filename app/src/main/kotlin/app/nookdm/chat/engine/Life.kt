@@ -34,10 +34,13 @@ val Person.tier: Int get() = tierOf(xp)
 
 /** Sleep, routine, mood and presence. All of it follows the friend's own clock and works the same with the app closed. */
 object Life {
+    /** Hours until a mood has mostly gone. Bad ones stay longer than good ones. */
+    const val SOUR = 28.0
+    const val SWEET = 16.0
     private val ALWAYS_ON = setOf("nightnurse", "nightbus", "latenight")
 
     /** Milliseconds of local wall clock time, as if the zone were UTC. */
-    private fun localMs(p: Person, ts: Long) = ts + p.zone.rules.getOffset(java.time.Instant.ofEpochMilli(ts)).totalSeconds * 1000L
+    private fun localMs(p: Person, ts: Long) = ts + p.zoneAt(ts).rules.getOffset(java.time.Instant.ofEpochMilli(ts)).totalSeconds * 1000L
     fun hour(p: Person, ts: Long): Double = localMs(p, ts).mod(DAY) / HOUR.toDouble()
     /** 0 is Sunday. */
     fun day(p: Person, ts: Long): Int = weekday(Math.floorDiv(localMs(p, ts), DAY))
@@ -85,7 +88,15 @@ object Life {
         return t
     }
 
-    fun event(p: Person, ts: Long): LifeEvent? = if (p.eventUntil > ts) World.data.events.find { it.id == p.eventId } else null
+    fun event(p: Person, ts: Long): LifeEvent? = (if (Dev.scene(p.id, Scene.SICK)) "sick" else if (p.eventUntil > ts) p.eventId else null)?.let { id -> World.data.events.find { it.id == id } }
+
+    /** What yesterday left behind: a bad day or a bad talk isn't gone after one night. */
+    fun hangover(p: Person, ts: Long): String? {
+        if (offDay(p, ts) != null) return null
+        if (p.offWhy.isNotEmpty() && ts - p.offUntil in 0 until 30 * HOUR || Dev.scene(p.id, Scene.YESTERDAY)) return "Yesterday was rough: ${p.offWhy.ifEmpty { World.data.offDays[0] }}"
+        val sour = p.mood < 42 && ts - p.moodTs in 5 * HOUR until 34 * HOUR && Math.floorDiv(localMs(p, ts) - 4 * HOUR, DAY) > Math.floorDiv(localMs(p, p.moodTs) - 4 * HOUR, DAY)
+        return if (sour) "Your last talk with the person you're texting left a bad taste, and you slept on it" else null
+    }
     fun offDay(p: Person, ts: Long): String? = p.offWhy.takeIf { it.isNotEmpty() && p.offUntil > ts }
 
     fun holiday(p: Person, ts: Long): Holiday? {
@@ -105,6 +116,7 @@ object Life {
         val h = hour(p, ts)
         val d = day(p, ts)
         val e = event(p, ts)?.id
+        Own.trip(p, ts)?.let { t -> return if (ts - t.from < 5 * HOUR && !Dev.scene(p.id, Scene.TRIP)) "on the way to ${t.to}" else if (t.until - ts < 4 * HOUR) "on the way home" else "" }
         if (e == "sick" || holiday(p, ts)?.off == true && p.persona !in ALWAYS_ON) return ""
         if (d in p.workdays && h >= from && h < to) return job.busy
         if (to > 24 && (d + 6) % 7 in p.workdays && h + 24 < to) return job.busy
@@ -125,8 +137,9 @@ object Life {
     fun mood(p: Person, ts: Long): Double {
         Dev.mood(p.id)?.let { return it }
         val e = event(p, ts)
-        val m = 60 + (p.mood - 60) * exp(-(ts - p.moodTs).coerceAtLeast(0) / (18.0 * HOUR))
-        return (m + (if (e == null) 0 else if (e.id == "good") 12 else -8) - (if (offDay(p, ts) != null) 22 else 0) + (if (holiday(p, ts)?.off == true) 6 else 0)).coerceIn(0.0, 100.0)
+        val m = 60 + (p.mood - 60) * exp(-(ts - p.moodTs).coerceAtLeast(0) / ((if (p.mood < 60) SOUR else SWEET) * HOUR))
+        val b = Own.birthdayIn(p, ts)
+        return (m + (if (e == null) 0 else if (e.id == "good") 12 else -8) + (Own.arc(p, ts)?.step?.mood ?: 0) + (if (Own.still) 0 else Own.weather(p, ts).mood) + (if (b == 0) 9 else 0) + (if (Own.trip(p, ts) != null) 8 else 0) - (if (hangover(p, ts) != null) 9 else 0) - (if (offDay(p, ts) != null) 22 else 0) + (if (holiday(p, ts)?.off == true) 6 else 0)).coerceIn(0.0, 100.0)
     }
 
     fun energy(p: Person, ts: Long): Int {
@@ -137,6 +150,7 @@ object Life {
         var e = 78 - hash("${p.id}debt${Math.floorDiv(localMs(p, ts), DAY)}") * 26 - max(0.0, awake - 9) * 4 - (if (awake > 5 && awake < 8) 8 else 0) + (mood(p, ts) - 60) * .3
         if (s == Sleep.SLEEPY) e -= 28
         if (event(p, ts)?.id == "sick") e -= 32
+        if (hangover(p, ts) != null) e -= 7
         if (p.cond == "burnout" || p.cond == "fatigue") e -= 14
         if (offDay(p, ts) != null) e -= 14
         if (busy(p, ts).isNotEmpty()) e -= 6
@@ -183,6 +197,9 @@ object Life {
         val text = when {
             b.isNotEmpty() -> b.replaceFirstChar { it.uppercase() }
             ev != null && hash("${p.id}e${slot / 8}") < .55 -> ev.status
+            Own.birthdayIn(p, now) == 0 && hash("${p.id}bd") < .6 -> "it's my birthday"
+            Own.trip(p, now)?.let { hash("${p.id}t${slot / 8}") < .5 } == true -> "in ${Own.trip(p, now)?.to}"
+            Own.arc(p, now)?.step?.status?.isNotEmpty() == true && hash("${p.id}a${slot / 8}") < .35 -> Own.arc(p, now)?.step?.status.orEmpty()
             p.custom.isNotEmpty() -> p.custom
             else -> ""
         }

@@ -140,7 +140,7 @@ private fun AccountData.checked(): AccountData {
             }
             m.copy(text = m.text.take(4000), was = m.was.take(4000), arrives = m.arrives.coerceAtMost(now), ts = m.ts.coerceAtMost(now), media = media)
         },
-        memories = memories.filter { it.personId in friends && (it.kind in VAULT || it.kind == SELF) }.map { it.copy(text = it.text.take(140)) }, plans = plans.filter { it.personId in friends }, lore = lore.filter { it.a in friends && it.b in friends }, owned = owned.filter { Catalog.byKey(it) != null }.distinct(),
+        memories = memories.filter { it.personId in friends && (it.kind in VAULT || it.kind == SELF || it.kind == SLANG) }.map { it.copy(text = it.text.take(140)) }, plans = plans.filter { it.personId in chats }, lore = lore.filter { it.a in friends && it.b in friends }, owned = owned.filter { Catalog.byKey(it) != null }.distinct(),
         stories = stories.filter { it.id.isNotBlank() && (it.author == ME || it.author in friends) && now - it.ts in 0 until Story.LIFE }.distinctBy { it.id }
             .map { it.copy(kind = it.kind.takeIf { k -> k == Story.SONG || k == Story.PHOTO && image(it.url).isNotEmpty() } ?: Story.TEXT, text = it.text.take(300), by = it.by.take(100), credit = it.credit.take(120), url = image(it.url), hue = Math.floorMod(it.hue, 6), views = it.views.filter { v -> v in friends }.distinct()) }
             .filter { it.kind == Story.PHOTO || it.text.isNotBlank() },

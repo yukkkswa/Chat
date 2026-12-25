@@ -43,6 +43,7 @@ import app.nookdm.chat.engine.CallPhase
 import app.nookdm.chat.engine.CallState
 import app.nookdm.chat.engine.Dev
 import app.nookdm.chat.engine.Force
+import app.nookdm.chat.engine.Scene
 import app.nookdm.chat.engine.Life
 import app.nookdm.chat.engine.TestCall
 import app.nookdm.chat.engine.tierOf
@@ -88,7 +89,10 @@ fun DevPage() {
             else if (e == Force.STORY) act { if (g.stories.force(f.id)) "${f.shown} posted a story" else "Discord has no stories. Try this in Signal or Telegram" }
             else if (e == Force.LOOK) act { g.social.forceLook(f.id) }
             else if (e == Force.POLL && x.settings.theme != "discord" && x.groups.values.none { f.id in it.members }) u.say("In this theme polls need a group with ${f.shown} in it")
+            else if (e == Force.SIDE && x.groups.values.none { f.id in it.members }) u.say("This needs a group with ${f.shown} in it")
             else { g.engine.force(f.id, e); u.say("${f.shown}: ${e.label}") } } }
+        Pad { Txt("What's going on in their life. Tap again to end it.", size = 13.5f, color = s.muted) }
+        Chips { for (e in Scene.entries) Chip(e.label, e in d.scenes[f.id].orEmpty()) { if (e == Scene.FEUD && x.mutuals(f).isEmpty()) u.say("${f.shown} doesn't know any of your other friends yet") else Dev.toggle(f.id, e) } }
         val tier = tierOf(f.xp)
         fun move(by: Int) = act { val t = (tier + by).coerceIn(0, TIERS.lastIndex); g.repo.editPerson(f.id) { it.copy(xp = TIER_XP[t]) }; "${f.shown}: ${TIERS[t]}" }
         Card { Item(Ic.users, "Relationship", "${TIERS[tier]}, ${f.xp} points") { Btn("Down", tone = Tone.SOFT, small = true, enabled = tier > 0) { move(-1) }; Btn("Up", tone = Tone.SOFT, small = true, enabled = tier < TIERS.lastIndex) { move(1) } } }
