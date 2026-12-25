@@ -20,12 +20,12 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 | --- | --- |
 | `NookApp.kt` | `Graph`, the hand-made dependency graph, and the glue between engine, sounds and notifications |
 | `data/` | Room entities and DAOs, `Repo` (StateFlows over the account that is logged in), `Auth` (`AuthRepository`, accounts, password hashing), preferences, key encryption, `Backup` and `Legacy` (v1 and v2 import) |
-| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Own` (storylines, trips, birthdays, weather) and `Circle` (fights and plans between friends), `Habits` (what friends notice, words that rub off), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `TestCall` (voice call), `Stories`, `Extras` (what only one theme has: timers, effects, dice, gifts) |
+| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Own` (storylines, trips, birthdays, weather) and `Circle` (fights and plans between friends), `Habits` (what friends notice, words that rub off), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `Calls` (who picks up, who calls, what a call leaves behind), `Talk` (one voice call with the Live API), `Stories`, `Extras` (what only one theme has: timers, effects, dice, gifts) |
 | `net/` | Gemini, its Live API for calls (`LiveSocket`), its voices (`Speech`), KLIPY, Pexels, Unsplash, `Reels` (keeps the clips of video messages in the cache). `Hosts` lets tests use a local server |
 | `backup/` | Automatic copy through MediaStore, v2 WebView import |
 | `audio/` | Sound packs made from PCM with `AudioTrack`, `CallAudio` (microphone and speaker of a call) and `VoiceNotes` (makes, caches and plays them) |
-| `work/` | `LifeWorker`, scheduling, notifications and their Reply and Mark as read buttons |
-| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages, `PollView.kt` and `StoryViews.kt` draw those per theme, `ExtraViews.kt` draws what only one theme has |
+| `work/` | `LifeWorker`, scheduling, notifications and their buttons, `CallService` (keeps a call going in the background) |
+| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages, `PollView.kt` and `StoryViews.kt` draw those per theme, `ExtraViews.kt` draws what only one theme has, `CallViews.kt` has the call screens, chat entries and call lists |
 
 `app/src/main/assets/`: `personas.json`, `world.json`, `emoji.json`. Room schemas are in `app/schemas` and are committed.
 
@@ -64,8 +64,12 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 
 ## Calls
 
-- Only the test call in Developer Mode exists so far. Real calls come later and build on `LiveSocket` and `CallAudio`.
-- The microphone is asked for when a call starts and stops when the sheet or the app closes. Nothing said is saved.
+- `Calls` runs the one call there can be, on the chats' own thread. `Talk` is the connection: it moves to a new one before Google closes the old one, and falls back to a shorter setup and an older model. `Line` is what both need from the phone, so tests pass a pretend one.
+- `answers` decides who picks up and `wantsToCall` who calls. Both are pure functions. Friends only call after a call of your own has worked (`Device.talked`), at most every two days and never at night.
+- A call is a message with `Media.CALL`: the sender is the caller, `kind` how it ended, `w` the seconds and `by` a one-line gist, which is hidden and only shown in the dossier. What was said is never saved, only the gist and memories. The test call in Developer Mode saves nothing at all.
+- The microphone is asked for when a call starts. It may stay on in the background only behind `CallService` and its notification. Without the service a call ends when the app is left.
+- Only the call shows over a locked screen. Leaving it asks to unlock first.
+- Discord has the phone in the chat and a line per call, Signal the same plus a Calls tab, Telegram the phone on the profile, a bubble per call and Recent Calls in settings. No video button and no claim about encryption.
 - The Live API takes the key in the address, so never log or show that address.
 - A friend keeps one voice, from `voiceFor`.
 

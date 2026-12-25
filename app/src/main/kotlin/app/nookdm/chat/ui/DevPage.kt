@@ -45,7 +45,7 @@ import app.nookdm.chat.engine.Dev
 import app.nookdm.chat.engine.Force
 import app.nookdm.chat.engine.Scene
 import app.nookdm.chat.engine.Life
-import app.nookdm.chat.engine.TestCall
+import app.nookdm.chat.engine.Talk
 import app.nookdm.chat.engine.tierOf
 import kotlin.math.roundToInt
 
@@ -86,6 +86,7 @@ fun DevPage() {
         Label("One friend")
         Pad { Pick("Who", f.shown) { x.friends.map { p -> Option(if (p.id == f.id) Ic.check else Ic.face, p.shown) { who = p.id } } } }
         Chips { for (e in Force.entries.filter { it.theme.isEmpty() || it.theme == x.settings.theme }) Chip(e.label) { if (f.blocked) u.say("${f.shown} is blocked")
+            else if (e == Force.CALL) (if (g.repo.keys.value.gemini.isBlank()) u.say("Calls need a Gemini key") else u.withMic { g.calls.ring(f.id) })
             else if (e == Force.STORY) act { if (g.stories.force(f.id)) "${f.shown} posted a story" else "Discord has no stories. Try this in Signal or Telegram" }
             else if (e == Force.LOOK) act { g.social.forceLook(f.id) }
             else if (e == Force.POLL && x.settings.theme != "discord" && x.groups.values.none { f.id in it.members }) u.say("In this theme polls need a group with ${f.shown} in it")
@@ -144,7 +145,7 @@ fun DevCallView(c: Call) {
 @Composable
 fun TestCallView(id: String, close: () -> Unit) {
     val s = skin; val u = ui; val p = snap.friend(id) ?: return
-    var call by remember { mutableStateOf<TestCall?>(null) }
+    var call by remember { mutableStateOf<Talk?>(null) }
     var again by remember { mutableIntStateOf(0) }
     LaunchedEffect(id, again) { call = u.graph.testCall(id) }
     // Leaving the sheet hangs up, and so does leaving the app.
@@ -158,7 +159,7 @@ fun TestCallView(id: String, close: () -> Unit) {
         Txt(when (c.phase) { CallPhase.CONNECTING -> "Connecting..."; CallPhase.LIVE -> "On the call. Say something."; CallPhase.ENDED -> c.note }, size = 15.5f, color = if (c.phase == CallPhase.LIVE) Online else s.bright, weight = FontWeight.SemiBold)
         // What a tester needs when something is off: is sound going out, and is any coming back.
         if (c.model.isNotEmpty()) Txt("${c.model}, voice ${c.voice}. Sent ${c.sent / 32000}s, received ${c.received / 48000}s.", size = 12.5f, color = s.muted)
-        for (l in c.lines) Txt("${if (l.mine) "You" else p.shown}: ${l.text.trim()}", size = 14f, color = if (l.mine) s.soft else s.text)
+        for (l in c.lines.takeLast(12)) Txt("${if (l.mine) "You" else p.shown}: ${l.text.trim()}", size = 14f, color = if (l.mine) s.soft else s.text)
     }
     Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(10.dp)) {
         if (c.phase == CallPhase.ENDED) { Btn("Call again", Modifier.weight(1f)) { again++ }; Btn("Close", Modifier.weight(1f), Tone.SOFT, onClick = close) }

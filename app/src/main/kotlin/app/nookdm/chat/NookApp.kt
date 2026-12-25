@@ -1,5 +1,14 @@
 package app.nookdm.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import app.nookdm.chat.engine.Calls
+import app.nookdm.chat.engine.Leash
+import app.nookdm.chat.engine.Line
+import app.nookdm.chat.engine.Stage
+import app.nookdm.chat.engine.Talk
+import app.nookdm.chat.work.CallService
 import android.app.Application
 import android.content.Context
 import android.os.Build
@@ -26,11 +35,9 @@ import app.nookdm.chat.data.PrefsStore
 import app.nookdm.chat.data.Repo
 import app.nookdm.chat.engine.ChatEngine
 import app.nookdm.chat.engine.Emoji
-import app.nookdm.chat.engine.ON_A_CALL
 import app.nookdm.chat.engine.Signals
 import app.nookdm.chat.engine.Social
 import app.nookdm.chat.engine.Stories
-import app.nookdm.chat.engine.TestCall
 import app.nookdm.chat.engine.World
 import app.nookdm.chat.engine.voiceFor
 import app.nookdm.chat.engine.voiceStyle
@@ -118,10 +125,22 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
     val social = Social(repo, gemini, photos, engine, this)
     val stories = Stories(repo, gemini, photos, engine)
     init { engine.camera = photos }
+    val calls: Calls = Calls(repo, engine, object : Line {
+        override val foreground get() = this@Graph.foreground
+        override val reachable get() = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && (foreground || repo.settings.notifications && notifier.allowed) && app.getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL
+        override fun audio() = ears()
+        override fun talk(p: Person, audio: CallAudio, system: String, first: String, leash: Leash, loud: Boolean): Talk { voices.stop(); return Talk(http.client, hosts, repo.keys.value.gemini, audio, voiceFor(p), system, scope, first, leash, loud) }
+        override fun tone(kind: String?) { val s = repo.settings; if (kind == "ring" || kind == "ringback") { if (kind == "ringback" || s.sounds || s.vibration) sounds.loop(s.theme, kind, s.vibration) } else { sounds.stopLoop(); if (kind != null) sounds.play(s.theme, kind) } }
+        override fun hold(on: Boolean) = if (on) CallService.start(app) else CallService.stop(app)
+        override suspend fun knock(p: Person?) { val c = calls.state.value; if (p == null || c == null) notifier.quiet() else notifier.ringing(p, c, look()) }
+    }, life)
+    /** The microphone and speaker of the next call. Tests put a pretend phone here. */
+    var ears: () -> CallAudio = { PhoneAudio(app) }
+    init { engine.phone = calls }
     val voices = VoiceNotes(Speech(http, hosts) { repo.keys.value }, app.cacheDir.resolve("voice"), speaker, scope)
     val backup = BackupStore(app, repo, files, scope)
     /** Swap this for a server backed one and the screens stay as they are. */
-    val auth: AuthRepository = LocalAuthRepository(repo, scope) { engine.stopAll(); notifier.clearAll(); endCall(); voices.stop(); onScreen = null; openChat = null; viewing.value = null }
+    val auth: AuthRepository = LocalAuthRepository(repo, scope) { engine.stopAll(); calls.drop(); notifier.clearAll(); endCall(); voices.stop(); onScreen = null; openChat = null; viewing.value = null }
     val welcome = MutableStateFlow<Welcome>(Welcome.Checking)
     val banners = MutableSharedFlow<Banner>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -149,6 +168,9 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
         foreground = true
         openChat = onScreen
         onScreen?.let { engine.read(it); notifier.clear(it) }
+        calls.moved()
+        // Answering from a notification can be too early for the service.
+        if (calls.state.value?.let { it.on && !(it.incoming && it.stage == Stage.RINGING) } == true && !CallService.held) CallService.start(app)
         ticker?.cancel()
         ticker = scope.launch { repo.awaitReady(); while (true) { if (welcome.value == Welcome.Done) work(false); delay(15_000) } }
     }
@@ -156,8 +178,10 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
     private fun wentAway() {
         foreground = false
         openChat = null
-        // The microphone never stays on behind your back.
+        // The microphone only stays on behind a notification that says so.
         endCall(); voices.stop()
+        calls.state.value?.let { if (it.on && !(it.incoming && it.stage == Stage.RINGING) && !CallService.held) calls.hangUp(it.id) }
+        calls.moved()
         ticker?.cancel()
         scope.launch { withContext(life.coroutineContext.minusKey(Job)) { social.boost() }; backup.write(); scheduleNext() }
     }
@@ -190,11 +214,11 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
         backup.tidy()
     }
 
-    suspend fun restore(b: Backup) { engine.stopAll(); backup.restore(b); done() }
+    suspend fun restore(b: Backup) { engine.stopAll(); calls.drop(); backup.restore(b); done() }
     suspend fun startFresh() = done()
 
     suspend fun eraseAll() {
-        engine.stopAll()
+        engine.stopAll(); calls.drop()
         repo.eraseAll(); files.clear(); voices.clear(); notifier.clearAll()
     }
 
@@ -224,20 +248,22 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
 
     fun scheduleNext(after: Boolean = false) = Background.wakeAt(app, if (repo.session.value == null) null else social.nextDue(System.currentTimeMillis()), after)
 
-    /** Developer Mode's test call, the only one there can be. */
-    var call: TestCall? = null
+    /** Developer Mode's test call. It shows what was heard, saves nothing and ends when the app is left. */
+    var call: Talk? = null
         private set
 
-    suspend fun testCall(id: String, audio: CallAudio = PhoneAudio(app)): TestCall? {
+    suspend fun testCall(id: String, audio: CallAudio = ears()): Talk? {
         val p = repo.friend(id) ?: return null
+        if (calls.busy) return null
         endCall(); voices.stop()
-        val system = engine.prompts.system(p, System.currentTimeMillis()) + "\n\n" + ON_A_CALL
-        return TestCall(http.client, hosts, repo.keys.value.gemini, audio, voiceFor(p), system).also { call = it; it.start() }
+        val now = System.currentTimeMillis(); val system = engine.prompts.system(p, now, call = engine.prompts.onCall(p, now, "They called you and you just picked up."))
+        return Talk(http.client, hosts, repo.keys.value.gemini, audio, voiceFor(p), system, scope).also { call = it; it.start() }
     }
 
     /** Plays a voice note, or pauses it. */
     fun playVoice(m: Message, fail: (String) -> Unit) {
         val words = m.media?.title ?: return
+        if (calls.busy) return fail("You're on a call")
         val p = repo.person(m.sender) ?: return fail("They aren't here any more, so nobody can read this one out")
         voices.toggle(m.id, words, voiceFor(p), voiceStyle(p, m.ts), fail)
     }
@@ -248,7 +274,7 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
     fun runWorker() = Background.now(app)
 
     // ---------- from a notification ----------
-    private fun look() = Look(repo.settings.theme, repo.settings.hideText, repo.session.value.orEmpty())
+    fun look() = Look(repo.settings.theme, repo.settings.hideText, repo.session.value.orEmpty())
 
     suspend fun fromNotification(action: String, chatId: String, account: String, text: String) {
         repo.awaitReady()
@@ -266,7 +292,7 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
     // ---------- signals from the engine ----------
     override fun sound(kind: String) {
         val s = repo.settings
-        if (s.sounds && foreground) sounds.play(s.theme, kind)
+        if (s.sounds && foreground && !calls.busy) sounds.play(s.theme, kind)
         if (s.vibration && foreground && kind == "react") sounds.buzz(8)
     }
 
@@ -274,10 +300,10 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
         val s = repo.settings
         if (foreground) {
             banners.tryEmit(Banner(chatId, person, title, text))
-            if (!quiet) { if (s.sounds) sounds.play(s.theme, "notif"); if (s.vibration) sounds.buzz(18) }
+            if (!quiet) { if (s.sounds && !calls.busy) sounds.play(s.theme, "notif"); if (s.vibration) sounds.buzz(18) }
         } else if (s.notifications && !quiet && notifier.allowed) {
             val group = repo.group(chatId) != null
-            scope.launch { notifier.show(chatId, person, title, if (group && person != null) text.removePrefix("${person.shown}: ") else text, group, look()); if (s.sounds) sounds.play(s.theme, "notif") }
+            scope.launch { notifier.show(chatId, person, title, if (group && person != null) text.removePrefix("${person.shown}: ") else text, group, look()); if (s.sounds && !calls.busy) sounds.play(s.theme, "notif") }
         }
     }
 }

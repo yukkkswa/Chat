@@ -48,7 +48,7 @@ class TextTest {
         assertNull(planFrom("do you have an exam tomorrow?", now)); assertNull(planFrom("the exam yesterday was awful", now))
     }
 
-    @Test fun `every version has notes and the newest one is this one`() { assertEquals(BuildConfig.VERSION_NAME, CHANGELOG.first().first); assertEquals("3.6.0", BuildConfig.VERSION_NAME); assertTrue(CHANGELOG.all { it.second.isNotEmpty() }) }
+    @Test fun `every version has notes and the newest one is this one`() { assertEquals(BuildConfig.VERSION_NAME, CHANGELOG.first().first); assertEquals("3.7.0", BuildConfig.VERSION_NAME); assertTrue(CHANGELOG.all { it.second.isNotEmpty() }) }
 
     @Test fun `presence follows the week and sleep`() {
         for (r in World.personas) { val p = Demo.person("x${r.id}", r.id, "X").copy(onlineUntil = 0); for (h in 0 until 168 step 3) { val t = now + h * 3_600_000L; val pr = Life.presence(p, t); assertTrue(pr.status in setOf("online", "idle", "dnd", "offline")); assertTrue(Life.mood(p, t) in 0.0..100.0); assertTrue(Life.energy(p, t) in 0..100) } }

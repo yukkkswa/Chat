@@ -76,6 +76,7 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE accountId = :account AND ts > :since AND deleted = 0 AND media LIKE '%\"type\":\"poll\"%'") suspend fun polls(account: String, since: Long): List<Message>
     @Query("SELECT * FROM messages WHERE accountId = :account AND goneAt > 0 AND goneAt <= :now") suspend fun expired(account: String, now: Long): List<Message>
     @Query("SELECT MIN(goneAt) FROM messages WHERE accountId = :account AND goneAt > 0") suspend fun nextGone(account: String): Long?
+    @Query("SELECT * FROM messages WHERE accountId = :account AND deleted = 0 AND media LIKE '%\"type\":\"call\"%' ORDER BY ts DESC LIMIT 100") fun calls(account: String): Flow<List<Message>>
     /** The time of what you got starts running when you read it. */
     @Query("UPDATE messages SET goneAt = :now + lasts WHERE chatId = :chat AND lasts > 0 AND goneAt = 0 AND sender != 'me'") suspend fun startTimers(chat: String, now: Long): Int
     /** Other accounts can't wait until somebody logs into them again. */

@@ -9,6 +9,11 @@
     <!-- Only for calls, and asked for when one starts. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Calls: ringing over the lock screen, going on when you leave the app, and the screen turning off at your ear. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
@@ -36,6 +41,9 @@
 
         <!-- Reply and Mark as read on a notification. -->
         <receiver android:name=".work.NotificationActions" android:exported="false" />
+
+        <!-- Keeps a call going while you use another app. Only ever started from the open app. -->
+        <service android:name=".work.CallService" android:exported="false" android:foregroundServiceType="microphone" />
 
         <!-- NookApp sets WorkManager up itself, the first time it is needed. -->
         <provider

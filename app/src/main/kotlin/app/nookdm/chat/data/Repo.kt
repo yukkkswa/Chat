@@ -115,6 +115,7 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
     /** The stories that are still up. */
     suspend fun liveStories(now: Long): List<Story> = db.stories().all(account).filter { now - it.ts < Story.LIFE }
     suspend fun polls(since: Long): List<Message> = db.messages().polls(account, since)
+    fun calls() = db.messages().calls(account)
     suspend fun findAll(q: String): List<Message> = db.messages().findAll(account, q)
 
     // ---------- accounts ----------

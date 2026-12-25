@@ -2,6 +2,15 @@ package app.nookdm.chat
 
 /** What's New. Opens once after every update, so each versionName in app/build.gradle.kts needs an entry here. */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "3.7.0" to listOf(
+        "Call your friends and really talk. Tap the phone in a chat or on a profile. They hear you, answer out loud and can be interrupted",
+        "Whether they pick up depends on their day. They can be asleep, busy or not in the mood, and they hang up when they have to go",
+        "Once you have called somebody, close friends call you too, now and then. You can answer from the lock screen or turn this off in Notifications",
+        "Every theme has its own call screen, ringtone and call history: a line in Discord, a Calls tab in Signal, Recent Calls in Telegram's settings",
+        "Keep talking while you use other apps, or text them during the call",
+        "Friends remember what a call was about. The call itself is never saved",
+        "Developer Mode can make a friend call you",
+    ),
     "3.6.0" to listOf(
         "Discord: super reactions. Hold a message, turn on Super Reaction and pick an emoji. Friends send them too",
         "Signal: disappearing messages. Set a time in a friend's profile or in the group info",

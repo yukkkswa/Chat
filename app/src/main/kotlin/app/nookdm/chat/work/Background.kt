@@ -1,6 +1,7 @@
 package app.nookdm.chat.work
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -13,7 +14,9 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
+import android.media.AudioAttributes
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person as Sender
@@ -35,6 +38,8 @@ import app.nookdm.chat.MainActivity
 import app.nookdm.chat.NookApp
 import app.nookdm.chat.R
 import app.nookdm.chat.data.Person
+import app.nookdm.chat.engine.Ongoing
+import app.nookdm.chat.engine.Stage
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -84,6 +89,8 @@ class Notifier(private val context: Context) {
     companion object {
         const val DMS = "dms"; const val EXTRA_CHAT = "chat"; const val EXTRA_ACCOUNT = "account"; const val FRIENDS = "friends"
         const val REPLY = "app.nookdm.chat.REPLY"; const val READ = "app.nookdm.chat.READ"; const val KEY_TEXT = "text"
+        const val ANSWER = "app.nookdm.chat.ANSWER"; const val HANG_UP = "app.nookdm.chat.HANG_UP"; const val EXTRA_CALL = "call"
+        const val CALLS = "calls"; const val TALKING = "talking"; const val CALL_ID = 7; private const val RING_ID = 8
         private fun tint(theme: String) = when (theme) { "signal" -> 0xFF2C6BED; "telegram" -> 0xFF4A9BE8; else -> 0xFF5865F2 }.toInt()
     }
     private val manager = NotificationManagerCompat.from(context)
@@ -92,9 +99,16 @@ class Notifier(private val context: Context) {
         // The theme's own sound is played by the app, so the channel itself stays silent.
         val c = NotificationChannel(DMS, "Messages and requests", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(true); description = "When a friend writes, answers a request or adds you" }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(c)
+        // A closed app rings with the phone's own ringtone, the way calls do.
+        val ring = NotificationChannel(CALLS, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply { setSound(Settings.System.DEFAULT_RINGTONE_URI, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()); enableVibration(true); vibrationPattern = longArrayOf(0, 700, 1300); lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC; description = "When a friend calls you" }
+        val talk = NotificationChannel(TALKING, "Ongoing calls", NotificationManager.IMPORTANCE_LOW).apply { setSound(null, null); description = "While you are on a call" }
+        context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ring, talk))
     }
 
     val allowed: Boolean get() = manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+
+    /** Whether a call may take over a locked screen. */
+    val fullScreen: Boolean get() = manager.canUseFullScreenIntent()
 
     private fun showing(tag: String) = context.getSystemService(NotificationManager::class.java).activeNotifications.find { it.tag == tag }?.notification
 
@@ -135,6 +149,34 @@ class Notifier(private val context: Context) {
         manager.notify(tag, 1, n.build())
     }
 
+    // ---------- calls ----------
+    /** Opens the app on the call. With [answer] that also picks up. */
+    private fun toCall(c: Ongoing, look: Look, answer: Boolean): PendingIntent {
+        val i = Intent(context, MainActivity::class.java).setAction(if (answer) ANSWER else "call").setData("nook:call/${c.id}".toUri()).putExtra(EXTRA_CALL, c.id).putExtra(EXTRA_ACCOUNT, look.account).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(context, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+    private fun hangUp(c: Ongoing, look: Look) = PendingIntent.getBroadcast(context, 0, Intent(context, NotificationActions::class.java).setAction(HANG_UP).setData("nook:call/${c.id}".toUri()).putExtra(EXTRA_CALL, c.id).putExtra(EXTRA_ACCOUNT, look.account), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun caller(p: Person, icon: Bitmap?) = Sender.Builder().setName(p.shown).setKey(p.id).setImportant(true).apply { if (icon != null) setIcon(IconCompat.createWithBitmap(icon)) }.build()
+    private fun base(channel: String, p: Person, text: String, icon: Bitmap?, look: Look) = NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_stat_nook).setColor(tint(look.theme)).setContentTitle(p.shown).setContentText(text).setLargeIcon(icon).setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+
+    /** Rings on top of whatever the phone is doing, on the lock screen too, until [quiet]. */
+    @android.annotation.SuppressLint("MissingPermission")
+    suspend fun ringing(p: Person, c: Ongoing, look: Look) {
+        if (!allowed) return
+        val icon = portrait(p); val open = toCall(c, look, false); val yes = toCall(c, look, true); val no = hangUp(c, look)
+        val b = base(CALLS, p, "Incoming voice call", icon, look).setPriority(NotificationCompat.PRIORITY_MAX).setContentIntent(open).setFullScreenIntent(open, true)
+        fun send(x: NotificationCompat.Builder) = manager.notify(RING_ID, x.build().apply { flags = flags or Notification.FLAG_INSISTENT })
+        // Android refuses its own call look without the permission for full screen notifications. Plain buttons always work.
+        runCatching { send(b.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller(p, icon), no, yes))) }
+            .onFailure { send(base(CALLS, p, "Incoming voice call", icon, look).setPriority(NotificationCompat.PRIORITY_MAX).setContentIntent(open).addAction(R.drawable.ic_stat_nook, "Decline", no).addAction(R.drawable.ic_stat_nook, "Answer", yes)) }
+    }
+    fun quiet() = manager.cancel(RING_ID)
+
+    /** Stays for as long as you talk. */
+    fun talking(p: Person, c: Ongoing, look: Look): Notification = base(TALKING, p, if (c.stage == Stage.LIVE) "On a call" else "Calling", null, look).setContentIntent(toCall(c, look, false)).setSilent(true)
+        .apply { if (c.since > 0) setWhen(c.since).setShowWhen(true).setUsesChronometer(true) }
+        .setStyle(NotificationCompat.CallStyle.forOngoingCall(caller(p, null), hangUp(c, look))).build()
+
     fun clear(chatId: String) = manager.cancel(chatId, 1)
     fun clearAll() = manager.cancelAll()
 
@@ -160,6 +202,7 @@ class Notifier(private val context: Context) {
 /** Reply and Mark as read, without opening the app. */
 class NotificationActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Notifier.HANG_UP) { (context.applicationContext as NookApp).graph.calls.hangUp(intent.getStringExtra(Notifier.EXTRA_CALL) ?: return); return }
         val chat = intent.getStringExtra(Notifier.EXTRA_CHAT) ?: return
         val account = intent.getStringExtra(Notifier.EXTRA_ACCOUNT) ?: return
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_TEXT)?.toString()?.trim().orEmpty()

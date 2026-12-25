@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,7 +86,7 @@ private class PageInfo(val id: String, val title: String, val note: String, val 
 private val PAGES = listOf(
     PageInfo("account", "Account", "Email, password, switch account", Ic.face, 0xFF3B8DE0), PageInfo("keys", "API Keys", "Gemini, KLIPY, photo services", Ic.key, 0xFFF09A37), PageInfo("look", "Appearance", "Theme, wallpaper, effects", Ic.paint, 0xFF9B6BDF),
     PageInfo("notif", "Notifications", "Sounds, vibration, who texts first", Ic.bell, 0xFFE5534B), PageInfo("status", "Status & Activity", "Presence and custom status", Ic.smile, 0xFF3FAE5A), PageInfo("chat", "Chats", "Text size, spacing, buttons", Ic.msg, 0xFF31A6C7),
-    PageInfo("data", "Data & Backup", "Automatic backup, export, import", Ic.box, 0xFF4F7FD9), PageInfo("about", "App Info", "Version, credits", Ic.info, 0xFF7F8A96), PageInfo("dev", "Developer Mode", "Until you close Nook", Ic.code, 0xFF5B6470),
+    PageInfo("calls", "Recent Calls", "Who called whom", Ic.phone, 0xFF34B556), PageInfo("data", "Data & Backup", "Automatic backup, export, import", Ic.box, 0xFF4F7FD9), PageInfo("about", "App Info", "Version, credits", Ic.info, 0xFF7F8A96), PageInfo("dev", "Developer Mode", "Until you close Nook", Ic.code, 0xFF5B6470),
 )
 private fun page(id: String) = PAGES.first { it.id == id }
 
@@ -122,11 +123,11 @@ fun SettingsTab() {
                     Name(me, Modifier.padding(horizontal = 24.dp), size = 22f, weight = FontWeight.SemiBold); Txt((if (email != null) masked(email) + " • " else "") + "@${me.username}", Modifier.padding(horizontal = 24.dp), 14f, s.muted, lines = 1)
                 }
                 Card { for ((i, t, go) in listOf(Triple(Ic.edit, "Edit Profile", edit), Triple(Ic.smile, "Set Status") { u.page("status") })) Row(Modifier.fillMaxWidth().clickable(onClick = go).padding(horizontal = 19.dp, vertical = 13.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) { Icon(i, null, Modifier.size(23.dp), s.link); Txt(t, size = 16f, color = s.link) } }
-                Spacer(Modifier.height(12.dp)); Rows("account", "keys", tiles = true); Spacer(Modifier.height(12.dp)); Rows("notif", "data", "look", "chat", tiles = true); Spacer(Modifier.height(12.dp)); Card { PageRow("about", true); Gap(); News(true); if (x.dev) { Gap(); PageRow("dev", true) } }
+                Spacer(Modifier.height(12.dp)); Rows("account", "keys", "calls", tiles = true); Spacer(Modifier.height(12.dp)); Rows("notif", "data", "look", "chat", tiles = true); Spacer(Modifier.height(12.dp)); Card { PageRow("about", true); Gap(); News(true); if (x.dev) { Gap(); PageRow("dev", true) } }
             }
             else -> {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SearchField(q, { q = it }) }
-                val hits = PAGES.filter { (it.id != "dev" || x.dev) && (it.title + " " + it.note).contains(q.trim(), true) }
+                val hits = PAGES.filter { it.id != "calls" && (it.id != "dev" || x.dev) && (it.title + " " + it.note).contains(q.trim(), true) }
                 if (q.isNotBlank()) { if (hits.isEmpty()) Empty("", "Nothing matches \"$q\".") else Rows(*hits.map { it.id }.toTypedArray()); return@Column }
                 Label("Account Settings"); Rows("account", "keys", "data"); Label("App Settings"); Rows("look", "notif", "status", "chat"); Label("What's New"); Card { News() }
                 Label(if (x.dev) "Developer Settings" else "Support"); if (x.dev) Rows("dev", "about") else Rows("about")
@@ -142,7 +143,7 @@ fun SettingsPage(id: String) {
     val s = skin; val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().background(s.deep)) {
         Box(Modifier.background(if (s.id == "signal" && scroll.value > 0) s.card else s.deep).statusBarsPadding()) { PageBar(PAGES.find { it.id == id }?.title ?: "Settings") }
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).imePadding().navigationBarsPadding().padding(top = 8.dp, bottom = 30.dp)) {
+        if (id == "calls") CallList(bottom = PaddingValues(top = 8.dp, bottom = 60.dp)) else Column(Modifier.fillMaxSize().verticalScroll(scroll).imePadding().navigationBarsPadding().padding(top = 8.dp, bottom = 30.dp)) {
             when (id) { "account" -> AccountPage(); "keys" -> Keys(); "look" -> Look(); "notif" -> Alerts(); "status" -> Status(); "chat" -> ChatPage(); "data" -> Data(); "dev" -> DevPage(); else -> About() }
         }
     }
@@ -239,7 +240,13 @@ private fun Alerts() {
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { allowed = u.graph.notifier.allowed; onPauseOrDispose { } }
     if (!allowed) Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp).background(Idle.copy(alpha = .14f), RoundedCornerShape(12.dp)).padding(13.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { Txt("Android is blocking notifications for Nook.", Modifier.weight(1f)); Btn("Allow", small = true) { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else context.startActivity(Intent(Android.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Android.EXTRA_APP_PACKAGE, context.packageName)) } }
     Card { SwitchItem(Ic.sound, "Sound effects", "Every theme has its own", c.sounds) { v -> change { it.copy(sounds = v) } }; SwitchItem(Ic.bell, "Notifications", "When someone texts and Nook is closed", c.notifications) { v -> change { it.copy(notifications = v) } }; SwitchItem(Ic.eyeOff, "Hide message text", "Notifications and banners only say there is a new message", c.hideText) { v -> change { it.copy(hideText = v) } }; SwitchItem(Ic.spark, "Vibration", on = c.vibration) { v -> change { it.copy(vibration = v) } } }
-    Pad { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((k, n) in listOf("send" to "Send", "receive" to "Receive", "notif" to "Notification")) Chip(n, icon = Ic.play) { u.graph.sounds.play(c.theme, k) } } }
+    Pad { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((k, n) in listOf("send" to "Send", "receive" to "Receive", "notif" to "Notification", "ring" to "Call")) Chip(n, icon = Ic.play) { u.graph.sounds.play(c.theme, k) } } }
+    Label("Calls")
+    Card {
+        SwitchItem(Ic.phone, "Friends can call you", if (x.device.talked) "Close ones, once in a while and never at night" else "Close ones, once you have called somebody yourself", c.calls) { v -> change { it.copy(calls = v) } }
+        // Newer Android versions only give this to phone apps unless you allow it.
+        if (Build.VERSION.SDK_INT >= 34 && !u.graph.notifier.fullScreen) Item(Ic.lock, "Ring over the lock screen", "Android only shows a small notification until you allow it", onClick = { runCatching { context.startActivity(Intent(Android.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.fromParts("package", context.packageName, null))) }.onFailure { u.say("This phone doesn't have that setting") } })
+    }
     Label("Do Not Disturb")
     Card { SwitchItem(Ic.bell, "Silence everything", "No sounds, banners or notifications while on Do Not Disturb", c.dndQuiet) { v -> change { it.copy(dndQuiet = v) } }; SwitchItem(Ic.msg, "Friends can still text first", "Clingy ones might anyway", c.dndPings) { v -> change { it.copy(dndPings = v) } } }
     Label("Friends texting first")

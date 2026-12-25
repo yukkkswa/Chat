@@ -225,6 +225,11 @@ data class Media(
         const val PRESENT = "present"
         /** A round video message. [title] is what they say, [url] the clip they say it over, [w] its length in seconds. */
         const val ROUND = "round"
+        /** A call. Whoever sent it called. [kind] says how it went, [w] how many seconds it lasted, and [by] is the hidden line about what was said. */
+        const val CALL = "call"
+        const val TALKED = "talked"
+        const val MISSED = "missed"
+        const val DECLINED = "declined"
         val PICTURES = setOf(GIF, STICKER, IMAGE)
     }
 }
@@ -410,6 +415,8 @@ data class Settings(
     val dndQuiet: Boolean = true,
     val dndPings: Boolean = false,
     val pings: Boolean = true,
+    /** Close friends may call you now and then. */
+    val calls: Boolean = true,
     val pingMin: Int = 20,
     val pingMax: Int = 360,
     val typing: Boolean = true,
@@ -450,6 +457,9 @@ data class Device(
     val backupAt: Long = 0,
     val backupDay: String = "",
     val backupError: String = "",
+    /** A call has worked with the key on this phone, so friends may call too. */
+    val talked: Boolean = false,
+    val lastCall: Long = 0,
 )
 
 @Immutable

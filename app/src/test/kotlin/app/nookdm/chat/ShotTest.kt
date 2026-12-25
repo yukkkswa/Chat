@@ -15,6 +15,8 @@ import app.nookdm.chat.engine.Call
 import app.nookdm.chat.engine.Catalog
 import app.nookdm.chat.engine.Dev
 import app.nookdm.chat.engine.Live
+import app.nookdm.chat.engine.Ongoing
+import app.nookdm.chat.engine.Stage
 import app.nookdm.chat.ui.NookRoot
 import app.nookdm.chat.ui.Sheet
 import app.nookdm.chat.ui.Ui
@@ -62,7 +64,7 @@ abstract class Shots(private val theme: String) {
         start()
         go { closeAll() }; shot("1home"); go { open("maya") }; shot("2chat"); go { back(); open("gc") }; shot("3group"); go { back(); profile("maya") }; shot("4profile"); go { home(); go(Ui.YOU) }; shot("5settings"); go { go(Ui.STORE) }; shot("6store")
         go { home(); open("gc") }; dots("gc", "maya", "theo"); shot("3typing"); dots("gc"); go { home() }; runBlocking { graph.banners.emit(Banner("maya", graph.repo.friend("maya"), "Maya", "ok watch this")) }; shot("3banner"); go { home(); open("maya", "m2") }; shot("2jump"); go { home() }
-        news(); extras(); more()
+        news(); extras(); calls(); more()
     }
     /** Pretends the voice note is half way, without asking Gemini. */
     @Suppress("UNCHECKED_CAST") private fun playing(p: Playing? = Playing("m8", Playback.PLAYING, 5200, 11_000)) {
@@ -89,6 +91,18 @@ abstract class Shots(private val theme: String) {
         runBlocking { graph.repo.addMessage(Message("q1", "theo", "theo", "same", now, reply = Reply(Story.REF + "s4", ME, "finally weekend"))) }; shot("n8quote"); go { home() }
     }
     open fun more() {}
+    /** Ringing, talking, and what is left of it, without calling anybody. */
+    @Suppress("UNCHECKED_CAST") private fun calls() {
+        val now = System.currentTimeMillis(); val f = graph.calls.javaClass.getDeclaredField("_state").apply { isAccessible = true }.get(graph.calls) as MutableStateFlow<Ongoing?>
+        fun c(incoming: Boolean, stage: Stage, more: Ongoing.() -> Ongoing = { this }) { f.value = Ongoing("c1", "maya", incoming, stage, if (stage == Stage.LIVE) System.currentTimeMillis() - 83_000 else 0).more() }
+        go { home() }; c(true, Stage.RINGING); shot("c1incoming"); c(false, Stage.RINGING); shot("c2calling"); c(false, Stage.LIVE) { copy(theirs = true, loud = true) }; shot("c3live"); c(false, Stage.LIVE) { copy(muted = true, weak = true) }; shot("c4muted")
+        c(false, Stage.ENDED) { copy(note = "Google refused the API key for calls.", broken = true, since = 0) }; shot("c5broken")
+        fun put(id: String, who: String, kind: String, w: Int = 0) = runBlocking { graph.repo.addMessage(Message(id, "jonah", who, "", now - 400_000 + w, Media(Media.CALL, kind = kind, w = w))) }
+        put("k1", ME, Media.TALKED, 754); put("k2", "jonah", Media.MISSED); put("k3", ME, Media.MISSED); put("k4", "jonah", Media.DECLINED); put("k5", "jonah", Media.TALKED, 41)
+        c(false, Stage.LIVE) { copy(small = true) }; go { open("jonah") }; shot("c6chat"); f.value = null
+        if (theme == "signal") { go { go(Ui.CALLS) }; shot("c7list") } else if (theme == "telegram") { go { home(); page("calls") }; shot("c7list") }
+        go { home() }
+    }
     /** What only this theme has. */
     private fun extras() {
         val now = System.currentTimeMillis(); var n = 0

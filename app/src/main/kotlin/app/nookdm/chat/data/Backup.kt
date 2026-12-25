@@ -141,6 +141,7 @@ private fun AccountData.checked(): AccountData {
                 x.type == Media.IMAGE && x.once == Media.OPENED -> Media(Media.IMAGE, title = x.title.take(120), once = Media.OPENED)
                 x.type == Media.DICE -> if (diceOf(x.title).isEmpty()) null else Media(Media.DICE, title = diceOf(x.title), w = x.w.coerceIn(1, sides(diceOf(x.title))))
                 x.type == Media.PRESENT -> if (presentOf(x.title) == null) null else Media(Media.PRESENT, title = x.title, by = x.by.take(200))
+                x.type == Media.CALL -> if (x.kind !in setOf(Media.TALKED, Media.MISSED, Media.DECLINED)) null else Media(Media.CALL, by = x.by.take(200), kind = x.kind, w = x.w.coerceIn(0, 86_400))
                 x.type == Media.ROUND -> if (!okFilm(x.url) || x.title.isBlank()) null else Media(Media.ROUND, x.url, x.title.take(600), w = x.w.coerceIn(1, 900), thumb = if (okImage(x.thumb)) x.thumb else "", credit = x.credit.take(120))
                 x.type in Media.PICTURES -> image(x.url).let { u -> if (u.isEmpty()) null else x.copy(url = u, w = x.w.coerceIn(0, 8000), h = x.h.coerceIn(0, 8000), once = if (x.once == Media.SEALED && x.type == Media.IMAGE) Media.SEALED else 0, credit = x.credit.take(120)) }
                 x.type == Media.GIFT -> if (Catalog.find(x.kind, x.title) == null) null else x

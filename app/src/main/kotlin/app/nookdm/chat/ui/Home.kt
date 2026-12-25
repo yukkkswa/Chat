@@ -73,13 +73,14 @@ import kotlinx.coroutines.launch
 
 private class Tab(val id: String, val icon: ImageVector)
 private val TABS = listOf(Tab(Ui.HOME, Ic.msg), Tab(Ui.FRIENDS, Ic.users), Tab(Ui.STORE, Ic.shop), Tab(Ui.YOU, Ic.gear))
-private val SIGNAL_TABS = listOf(TABS[0], TABS[1], Tab(Ui.STORIES, Ic.story), TABS[2])
+private val SIGNAL_TABS = listOf(TABS[0], Tab(Ui.CALLS, Ic.phone), Tab(Ui.STORIES, Ic.story), TABS[1], TABS[2])
 
 fun tabName(theme: String, tab: String): String = when (tab) {
     Ui.HOME -> if (theme == "discord") "Messages" else "Chats"
     Ui.FRIENDS -> if (theme == "telegram") "Contacts" else "Friends"
     Ui.STORE -> if (theme == "discord") "Shop" else "Store"
     Ui.STORIES -> "Stories"
+    Ui.CALLS -> "Calls"
     else -> "Settings"
 }
 
@@ -87,18 +88,18 @@ fun tabName(theme: String, tab: String): String = when (tab) {
 @Composable
 fun MainScreen() {
     val s = skin; val u = ui
-    // Only Signal has this tab, so another theme starts with the chats.
-    LaunchedEffect(s.id) { if (u.tab == Ui.STORIES && s.id != "signal") u.tab = Ui.HOME }
+    // Only Signal has these tabs, so another theme starts with the chats.
+    LaunchedEffect(s.id) { if ((u.tab == Ui.STORIES || u.tab == Ui.CALLS) && s.id != "signal") u.tab = Ui.HOME }
     BackHandler(u.tab != Ui.HOME) { u.tab = Ui.HOME }
     BackHandler(u.tab == Ui.HOME && (u.searching || u.query.isNotEmpty() || u.filter != "all")) { u.searching = false; u.query = ""; u.filter = "all" }
     LaunchedEffect(u.tab) { u.lifted = false }
-    val content: @Composable () -> Unit = { when (u.tab) { Ui.HOME -> HomeTab(); Ui.FRIENDS -> FriendsTab(); Ui.STORE -> StoreTab(); Ui.STORIES -> StoriesTab(); else -> SettingsTab() } }
+    val content: @Composable () -> Unit = { when (u.tab) { Ui.HOME -> HomeTab(); Ui.FRIENDS -> FriendsTab(); Ui.STORE -> StoreTab(); Ui.STORIES -> StoriesTab(); Ui.CALLS -> CallList(); else -> SettingsTab() } }
     Box(Modifier.fillMaxSize().background(s.deep)) {
         when (s.nav) {
             Nav.RAIL -> if (u.tab == Ui.HOME) DiscordHome() else Column(Modifier.fillMaxSize()) { Box(Modifier.statusBarsPadding()) { PageBar(tabName(s.id, u.tab), close = true) { if (u.tab == Ui.FRIENDS) IconBtn(Ic.useradd, "Add friend", tint = s.bright, size = 22.dp) { u.addFriend() } } }; content() }
             Nav.BAR -> Column(Modifier.fillMaxSize()) {
                 if (u.tab == Ui.YOU) Box(Modifier.background(if (u.lifted) s.card else s.deep).statusBarsPadding()) { PageBar("Settings", back = { u.tab = Ui.HOME }) } else SignalBar()
-                Box(Modifier.weight(1f)) { content(); if (u.tab == Ui.HOME) SignalButtons(Modifier.align(Alignment.BottomEnd)) else if (u.tab == Ui.STORIES) Box(Modifier.align(Alignment.BottomEnd).padding(15.dp).shadow(4.dp, RoundedCornerShape(17.dp)).background(s.button).clickable(onClickLabel = "New story") { u.show(Sheet.NewStory) }.size(52.dp), Alignment.Center) { Icon(Ic.edit, "New story", Modifier.size(23.dp), s.bright) } }
+                Box(Modifier.weight(1f)) { content(); if (u.tab == Ui.HOME) SignalButtons(Modifier.align(Alignment.BottomEnd)) else if (u.tab == Ui.CALLS) NewCall(Modifier.align(Alignment.BottomEnd)) else if (u.tab == Ui.STORIES) Box(Modifier.align(Alignment.BottomEnd).padding(15.dp).shadow(4.dp, RoundedCornerShape(17.dp)).background(s.button).clickable(onClickLabel = "New story") { u.show(Sheet.NewStory) }.size(52.dp), Alignment.Center) { Icon(Ic.edit, "New story", Modifier.size(23.dp), s.bright) } }
                 if (u.tab != Ui.YOU) SignalTabs()
             }
             Nav.GLASS -> {
@@ -218,7 +219,7 @@ private fun SignalTabs() {
         for (t in SIGNAL_TABS) {
             val on = u.tab == t.id
             Column(Modifier.weight(1f).fillMaxHeight().clickable(null, null, role = Role.Tab) { if (!on) u.tick(); u.tab = t.id }.semantics { selected = on }, Arrangement.spacedBy(5.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                Box { Box(Modifier.clip(CircleShape).background(if (on) s.button else Color.Transparent).padding(horizontal = 17.dp, vertical = 4.dp)) { Icon(if (on) when (t.id) { Ui.HOME -> Ic.msgFill; Ui.FRIENDS -> Ic.usersFill; Ui.STORIES -> Ic.story; else -> Ic.shopFill } else t.icon, null, Modifier.size(23.dp), s.bright) }; Count(badge(t.id), Modifier.align(Alignment.TopEnd).offset(1.dp, (-4).dp), Color(0xFFD94A3D), Color.White) }
+                Box { Box(Modifier.clip(CircleShape).background(if (on) s.button else Color.Transparent).padding(horizontal = 17.dp, vertical = 4.dp)) { Icon(if (on) when (t.id) { Ui.HOME -> Ic.msgFill; Ui.FRIENDS -> Ic.usersFill; Ui.STORIES -> Ic.story; Ui.CALLS -> Ic.phone; else -> Ic.shopFill } else t.icon, null, Modifier.size(23.dp), s.bright) }; Count(badge(t.id), Modifier.align(Alignment.TopEnd).offset(1.dp, (-4).dp), Color(0xFFD94A3D), Color.White) }
                 Txt(tabName(s.id, t.id), size = 12f, color = s.bright, weight = if (on) FontWeight.Medium else null, lines = 1)
             }
         }

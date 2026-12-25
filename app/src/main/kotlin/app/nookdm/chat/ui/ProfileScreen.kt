@@ -78,6 +78,8 @@ import app.nookdm.chat.engine.Presence
 import app.nookdm.chat.engine.STORY_THEMES
 import app.nookdm.chat.engine.World
 import app.nookdm.chat.engine.voiceFor
+import app.nookdm.chat.engine.odds
+import app.nookdm.chat.engine.Sleep
 import app.nookdm.chat.engine.playIn
 import app.nookdm.chat.engine.role
 import app.nookdm.chat.engine.timerName
@@ -102,7 +104,7 @@ private fun bits(id: String): Bits? {
     val person = p as? Person; val friend = x.friend(id); val pr = person?.let { x.presence(it) }
     val acts = when {
         person == null -> listOf(Act(Ic.edit, "Edit") { u.show(Sheet.EditMe) }, Act(Ic.shop, "Store") { u.go(Ui.STORE) }, Act(Ic.smile, "Status") { u.page("status") })
-        friend != null -> listOf(Act(Ic.msg, "Message") { u.open(id) }, Act(if (friend.muted) Ic.bell else Ic.mute, if (friend.muted) "Unmute" else "Mute") { u.toggleMute(friend) }, Act(Ic.gift, "Gift") { if (playIn(x.settings.theme)) u.show(Sheet.Presents(id)) else { u.giftFor = id; u.go(Ui.STORE); u.say("Pick something for ${friend.shown}") } })
+        friend != null -> listOf(Act(Ic.msg, "Message") { u.open(id) }, Act(Ic.phone, "Call") { if (x.settings.theme == "discord") u.closeAll(); u.call(friend) }, Act(if (friend.muted) Ic.bell else Ic.mute, if (friend.muted) "Unmute" else "Mute") { u.toggleMute(friend) }, Act(Ic.gift, "Gift") { if (playIn(x.settings.theme)) u.show(Sheet.Presents(id)) else { u.giftFor = id; u.go(Ui.STORE); u.say("Pick something for ${friend.shown}") } })
         person.relation == Relation.OUTGOING -> listOf(Act(Ic.x, "Cancel request") { u.back(); u.drop(person) })
         else -> listOf(Act(Ic.check, "Accept") { u.back(); u.accept(person) }, Act(Ic.x, "Ignore") { u.back(); u.drop(person) })
     }
@@ -301,6 +303,7 @@ fun DossierScreen(id: String) {
     LaunchedEffect(Unit) { while (true) { delay(1000 - System.currentTimeMillis() % 1000); now = System.currentTimeMillis() } }
     val vault by remember(id) { g.repo.db.vault().watch(id) }.collectAsStateWithLifecycle(emptyList())
     val plans by remember(id) { g.repo.db.vault().watchPlans(id) }.collectAsStateWithLifecycle(emptyList())
+    val talks by remember { g.repo.calls() }.collectAsStateWithLifecycle(emptyList())
     val lore by produceState(emptyList<Lore>(), id) { value = g.repo.lore().filter { it.a == id || it.b == id }.take(6) }
     val seen by produceState(emptyList<String>(), id) { value = habits(g.repo.db.messages().recent(id, 200).asReversed()) }
     val quiet by produceState(0, f) { value = g.social.quietDays(f, System.currentTimeMillis()) }
@@ -342,6 +345,10 @@ fun DossierScreen(id: String) {
                 Txt(Life.event(f, minute)?.note ?: "No active event.", size = 14f)
                 Lines(plans.map { "\"${it.text}\", asks ${if (it.at > minute) "around ${Clock.soon(it.at)}" else "next time"}" }, "No follow-ups planned.")
                 if (f.relation == Relation.FRIEND) Txt(if (x.settings.pings && !f.blocked) "May text first after ${Clock.soon(f.nextPingAt)}." else "Won't text first.", size = 14f, color = s.soft)
+            }
+            Sec("Calls") {
+                Kv("Picks up", if (Life.sleep(f, minute) == Sleep.ASLEEP) "Asleep. Keep calling and maybe" else if (minute < f.afkUntil) "Can't be reached" else "About ${(odds(f, minute, 0) * 100).roundToInt()}% of the time right now")
+                Lines(talks.filter { it.chatId == f.id && it.media?.by?.isNotEmpty() == true }.take(5).map { "${Clock.medium(it.ts)}: ${it.media!!.by}" }, "Nothing remembered from a call yet.")
             }
             Sec("Memory vault, " + (mapOf("sharp" to "sharp", "normal" to "ordinary", "scatter" to "scatterbrained")[f.memory] ?: f.memory)) { for (k in VAULT + SELF) { Txt(if (k == SELF) "said about themselves" else k, Modifier.padding(top = 4.dp), 13f, s.soft, FontWeight.Bold); Lines(vault.filter { it.kind == k }.map { it.text }, "Empty") } }
             Sec("What they notice about you") { Lines(seen.map { it.replaceFirstChar(Char::uppercase) }, "Nothing yet."); Kv("Words from you", vault.filter { it.kind == SLANG }.joinToString { it.text }.ifEmpty { "None yet" }) }

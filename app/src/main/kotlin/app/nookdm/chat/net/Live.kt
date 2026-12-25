@@ -25,6 +25,12 @@ sealed interface LiveEvent {
     data object Interrupted : LiveEvent
     data class Heard(val text: String) : LiveEvent
     data class Said(val text: String) : LiveEvent
+    /** They want to end the call. */
+    data object Goodbye : LiveEvent
+    /** With this the same talk can go on over a new connection. */
+    data class Handle(val id: String) : LiveEvent
+    /** Google is about to close this connection, not the call. */
+    data object Moving : LiveEvent
     data class Ended(val code: Int, val reason: String) : LiveEvent
 }
 
@@ -34,6 +40,10 @@ sealed interface LiveEvent {
  */
 class LiveSocket(
     client: OkHttpClient, hosts: Hosts, key: String, private val model: String, private val voice: String, private val system: String,
+    /** The handle of a talk that goes on, or empty for a new one. */
+    private val resume: String = "",
+    /** Without everything a model might not know, for when it refuses the full setup. */
+    private val plain: Boolean = false,
     private val on: (LiveEvent) -> Unit,
 ) {
     companion object {
@@ -41,6 +51,7 @@ class LiveSocket(
         const val OUT_RATE = 24_000
         /** Tried in this order, for keys that can't use the first one. */
         val MODELS = listOf("gemini-live-1", "gemini-4-live")
+        const val HANG_UP = "hang_up"
         private const val PATH = "ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     }
     @Volatile private var ready = false
@@ -68,6 +79,11 @@ class LiveSocket(
             putJsonObject("systemInstruction") { putJsonArray("parts") { add(buildJsonObject { put("text", system) }) } }
             putJsonObject("inputAudioTranscription") {}
             putJsonObject("outputAudioTranscription") {}
+            if (plain) return@putJsonObject
+            // A connection lasts about ten minutes and a talk with sound fifteen. These two let a call go on after that.
+            putJsonObject("contextWindowCompression") { putJsonObject("slidingWindow") {} }
+            putJsonObject("sessionResumption") { if (resume.isNotEmpty()) put("handle", resume) }
+            putJsonArray("tools") { add(buildJsonObject { putJsonArray("functionDeclarations") { add(buildJsonObject { put("name", HANG_UP); put("description", "Ends the phone call. Say bye out loud first, then use this.") }) } }) }
         }
     }
 
@@ -75,6 +91,9 @@ class LiveSocket(
         if (over) return
         val j = runCatching { NookJson.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return
         if (j.containsKey("setupComplete")) { ready = true; on(LiveEvent.Ready); return }
+        if (j.at("toolCall").at("functionCalls").items().any { it.at("name").str() == HANG_UP }) on(LiveEvent.Goodbye)
+        j.at("sessionResumptionUpdate")?.let { u -> val id = u.at("newHandle").str(); if (id.isNotEmpty() && u.at("resumable").bool() != false) on(LiveEvent.Handle(id)) }
+        if (j.containsKey("goAway")) on(LiveEvent.Moving)
         val c = j.at("serverContent") ?: return
         if (c.at("interrupted").bool() == true) on(LiveEvent.Interrupted)
         for (p in c.at("modelTurn").at("parts").items()) {
@@ -93,7 +112,7 @@ class LiveSocket(
         socket.send(buildJsonObject { putJsonObject("realtimeInput") { putJsonObject("audio") { put("data", Base64.getEncoder().encodeToString(pcm)); put("mimeType", "audio/pcm;rate=$IN_RATE") } } }.toString())
     }
 
-    /** Has them say the first word, the way whoever picks up does. */
+    /** Tells them something that isn't said out loud, for example that they just picked up. */
     fun prompt(text: String) { if (ready && !over) socket.send(buildJsonObject { putJsonObject("realtimeInput") { put("text", text) } }.toString()) }
 
     private fun end(code: Int, reason: String) { if (over) return; over = true; on(LiveEvent.Ended(code, reason)) }

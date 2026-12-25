@@ -166,6 +166,8 @@ class Ui(val model: AppModel, private val nav: NavHostController, val scope: Cor
     /** The list under the title bar is scrolled, which tints the bar in some themes. */
     var lifted by mutableStateOf(false)
     var searching by mutableStateOf(false)
+    /** Runs something once the microphone is allowed. Set by [MicGate]. */
+    var withMic: (() -> Unit) -> Unit = {}
     val sheets = mutableStateListOf<Sheet>()
     /** Emoji that are in the air right now. */
     val flights = mutableStateListOf<Flight>()
@@ -209,7 +211,7 @@ class Ui(val model: AppModel, private val nav: NavHostController, val scope: Cor
     fun newMenu() = show(Sheet.Menu("", listOf(Option(Ic.useradd, "Add friend") { addFriend() }, Option(Ic.users, "New group") { closeAll(); groupMenu() })))
     fun readAll() { for (c in graph.repo.chats()) if (c.unread > 0) graph.engine.read(c.id) }
 
-    companion object { const val HOME = "home"; const val FRIENDS = "req"; const val STORE = "store"; const val YOU = "you"; const val STORIES = "stories" }
+    companion object { const val HOME = "home"; const val FRIENDS = "req"; const val STORE = "store"; const val YOU = "you"; const val STORIES = "stories"; const val CALLS = "calls" }
 }
 
 val LocalUi = staticCompositionLocalOf<Ui> { error("No Ui") }

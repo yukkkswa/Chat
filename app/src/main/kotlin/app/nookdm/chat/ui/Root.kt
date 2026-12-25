@@ -1,5 +1,10 @@
 package app.nookdm.chat.ui
 
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -86,13 +91,19 @@ private fun World(model: AppModel, snap: Snap, welcome: Welcome, link: StateFlow
                 else if (w == Welcome.Done && snap.loaded && !inside) AuthFlow(null)
                 else if (w == Welcome.Done && snap.loaded) {
                     val asked by link.collectAsStateWithLifecycle()
-                    Pages(nav, u)
+                    val call by graph.calls.state.collectAsStateWithLifecycle(); val full = call?.small == false
+                    MicGate()
+                    Column(Modifier.fillMaxSize()) {
+                        val strip = call?.takeIf { it.small && it.on }
+                        if (strip != null) CallStrip(strip)
+                        Box(Modifier.weight(1f).then(if (strip != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) { Pages(nav, u) }
+                    }
                     // Waits for the graph above to be in place.
-                    LaunchedEffect(asked) { if (asked.isEmpty()) return@LaunchedEffect; if (asked == Notifier.FRIENDS) u.go(Ui.FRIENDS) else if (graph.repo.chat(asked) != null) { u.open(asked) } else u.home(); onLink() }
+                    LaunchedEffect(asked) { if (asked.isEmpty()) return@LaunchedEffect; graph.calls.small(true); if (asked == Notifier.FRIENDS) u.go(Ui.FRIENDS) else if (graph.repo.chat(asked) != null) { u.open(asked) } else u.home(); onLink() }
                     LaunchedEffect(Unit) { if (graph.repo.device.value.lastSeenVersion != BuildConfig.VERSION_NAME) { u.show(Sheet.WhatsNew); u.model.run { graph.repo.editDevice { it.copy(lastSeenVersion = BuildConfig.VERSION_NAME) } } } }
-                    SheetHost()
-                    EffectHost()
-                    BannerHost()
+                    // A call covers everything else. That also keeps chats out of sight when the phone is locked.
+                    if (!full) { SheetHost(); EffectHost(); BannerHost() }
+                    AnimatedContent(call.takeIf { full }, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(200)) }, contentKey = { it != null }, label = "call") { c -> if (c != null) CallScreen(c) }
                 }
                 Toast()
             }

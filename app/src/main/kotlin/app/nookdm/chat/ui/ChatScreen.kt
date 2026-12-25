@@ -168,16 +168,19 @@ private sealed interface Entry {
 /** How long someone can go on under one name and picture. Discord allows seven minutes, the others five. */
 private fun span(theme: String) = if (theme == "discord") 7 * MINUTE else 5 * MINUTE
 
-private fun breaks(old: Message?, new: Message?, newest: String, theme: String) = old == null || new == null || old.sender != new.sender || new.ts - old.ts > span(theme) || theme == "discord" && new.reply != null || new.id == newest || Clock.day(old.ts) != Clock.day(new.ts)
+/** A call is a line in the chat everywhere but in Telegram, which has a bubble for it. */
+private fun happened(m: Message, theme: String) = m.media?.type == Media.CALL && theme != "telegram"
+
+private fun breaks(old: Message?, new: Message?, newest: String, theme: String) = old == null || new == null || happened(old, theme) || happened(new, theme) || old.sender != new.sender || new.ts - old.ts > span(theme) || theme == "discord" && new.reply != null || new.id == newest || Clock.day(old.ts) != Clock.day(new.ts)
 
 private fun entries(list: List<Message>, whole: Boolean, newest: String, typing: Boolean, failed: Boolean, theme: String): List<Entry> = buildList {
     if (failed) add(Entry.Failed)
     if (typing) add(Entry.Typing)
     val top = list.firstOrNull()
-    if (top?.mine == true && !failed && theme == "discord") add(Entry.Seen(top))
+    if (top?.mine == true && !failed && theme == "discord" && top.media?.type != Media.CALL) add(Entry.Seen(top))
     for ((i, m) in list.withIndex()) {
         val older = list.getOrNull(i + 1)
-        add(if (m.sender == SYS) Entry.Sys(m) else Entry.Msg(m, breaks(older, m, newest, theme), breaks(m, list.getOrNull(i - 1), newest, theme)))
+        add(if (m.sender == SYS || happened(m, theme)) Entry.Sys(m) else Entry.Msg(m, breaks(older, m, newest, theme), breaks(m, list.getOrNull(i - 1), newest, theme)))
         if (m.id == newest) add(Entry.New)
         if (older == null && whole || older != null && Clock.day(older.ts) != Clock.day(m.ts)) add(Entry.Day(m.ts))
     }
@@ -254,7 +257,7 @@ fun ChatScreen(id: String, jumpTo: String) {
                 Box(if (motion) Modifier.animateItem(fadeInSpec = if (e is Entry.Msg) null else tween(220), placementSpec = spring(1f, 700f), fadeOutSpec = tween(220)) else Modifier) {
                     when (e) {
                         is Entry.Msg -> MessageRow(e.m, c, e.first, e.last, flash == e.m.id, { flash = "" }, vm)
-                        is Entry.Sys -> SystemLine(e.m)
+                        is Entry.Sys -> if (e.m.media?.type == Media.CALL) CallLine(e.m) else SystemLine(e.m)
                         is Entry.Day -> DayLine(Clock.header(e.ts, x.now, s.id))
                         Entry.New -> NewLine(vm.missed)
                         Entry.Typing -> TypingBubble(c, typers)
@@ -347,6 +350,8 @@ private fun Header(c: Chat, vm: ChatModel, pins: Boolean) {
                 else if (sub.isNotEmpty()) Txt(sub, size = 12f, color = if (typing) s.bright else s.muted, lines = 1)
             }
         }
+        // Telegram keeps its phone on the profile.
+        if (c is Person && !c.blocked) IconBtn(Ic.phone, "Call ${c.shown}", tint = if (s.flat) s.soft else s.bright, size = if (s.flat) 21.dp else 23.dp, box = 42.dp) { u.call(c) }
         Actions(c, vm, pins, if (s.flat) s.soft else s.bright, if (s.flat) 21.dp else 23.dp)
         if (!s.flat) IconBtn(Ic.dots, "Details", Modifier.graphicsLayer { rotationZ = 90f }, tint = s.bright, size = 22.dp, box = 42.dp) { u.details(c) }
     }
@@ -567,8 +572,9 @@ private fun BubbleMessage(m: Message, c: Chat, first: Boolean, last: Boolean, co
                         if (m.lasts > 0) TimeLeft(m, tone)
                         if (m.pinned) Icon(Ic.pin, "Pinned", Modifier.size(11.dp), tone)
                         if (m.edited) Text(if (signal) "Edited" else "edited", Modifier.alignByBaseline(), color = tone.copy(alpha = tone.alpha * .72f), fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, style = TextStyle(fontFamily = s.font))
-                        Text(Clock.time(m.ts), Modifier.alignByBaseline(), color = tone, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, style = TextStyle(fontFamily = s.font))
-                        if (mine) Ticks(m, c, Modifier.padding(start = 1.dp), if (bare) s.muted else if (signal) Color.White.copy(alpha = .85f) else Color(0xFFA9D8FF), if (bare) s.chat else s.me)
+                        // A call says when it was itself.
+                        if (m.media?.type != Media.CALL) Text(Clock.time(m.ts), Modifier.alignByBaseline(), color = tone, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, style = TextStyle(fontFamily = s.font))
+                        if (mine && m.media?.type != Media.CALL) Ticks(m, c, Modifier.padding(start = 1.dp), if (bare) s.muted else if (signal) Color.White.copy(alpha = .85f) else Color(0xFFA9D8FF), if (bare) s.chat else s.me)
                     } else Box(Modifier)
                 }
                 val textOnly = m.media == null && !big
@@ -613,7 +619,7 @@ private fun Body(m: Message, c: Chat, color: Color) {
     val med = m.media
     val fg = if (color == Color.Unspecified) skin.text else color
     if (med != null && !m.deleted) Box(Modifier.padding(vertical = if (skin.flat) 4.dp else 0.dp)) {
-        when (med.type) { Media.VOICE -> Voice(m, med, fg); Media.GIFT -> Gift(med, c, fg); Media.MUSIC -> Music(m, med, c, fg); Media.LINK -> LinkCard(m, med, fg); Media.POLL -> PollCard(m, med, fg); Media.DICE -> Dice(m, med); Media.PRESENT -> PresentCard(m, med, c); Media.ROUND -> RoundVideo(m, med); else -> if (med.once > 0) OnceRow(m, med, fg) else Picture(med) }
+        when (med.type) { Media.VOICE -> Voice(m, med, fg); Media.GIFT -> Gift(med, c, fg); Media.MUSIC -> Music(m, med, c, fg); Media.LINK -> LinkCard(m, med, fg); Media.POLL -> PollCard(m, med, fg); Media.DICE -> Dice(m, med); Media.PRESENT -> PresentCard(m, med, c); Media.ROUND -> RoundVideo(m, med); Media.CALL -> CallBubble(m, med, fg); else -> if (med.once > 0) OnceRow(m, med, fg) else Picture(med) }
     }
     if (m.text.isNotEmpty() || m.deleted) MessageText(m, color)
 }

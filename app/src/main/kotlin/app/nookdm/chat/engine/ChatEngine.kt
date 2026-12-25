@@ -52,6 +52,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 
 const val MAX_MEMORIES = 14
 private const val VOICE_NOTE = "Send this reply as a voice note. Write only [VOICE: what you say], one to three casual spoken sentences with natural filler words."
@@ -63,6 +64,16 @@ private const val SONG_LINE = "You're sending them the song you have on. Write a
 
 /** What a chat is doing right now. [typing] is everyone whose dots are showing, in the order they started. */
 data class Live(val typing: List<String> = emptyList(), val error: ApiError? = null)
+
+/** What the engine needs to know about calls. */
+interface Phone {
+    /** Whether you are on the phone with [id], or it is ringing. */
+    fun on(id: String): Boolean
+    /** Passes on what you write to somebody while you talk to them. */
+    fun tell(id: String, text: String)
+    /** Asked when [p] is about to text first. True when they called instead. */
+    suspend fun rings(p: Person): Boolean
+}
 
 /** What the engine needs from the app around it. */
 interface Signals {
@@ -77,8 +88,11 @@ interface Signals {
 fun previewOf(m: Message): String = when {
     m.deleted -> "Message deleted"
     m.text.isNotEmpty() -> m.text
-    else -> when (m.media?.type) { Media.GIF -> "GIF"; Media.STICKER -> "Sticker"; Media.IMAGE -> if (m.media.once > 0) "View-once photo" else "Photo"; Media.VOICE -> "Voice message"; Media.GIFT -> "Sent a gift"; Media.MUSIC -> "Shared a song"; Media.LINK -> m.media.title; Media.POLL -> "Poll: ${m.media.title}"; Media.DICE -> m.media.title; Media.PRESENT -> "Gift"; Media.ROUND -> "Video message"; else -> "" }
+    else -> when (m.media?.type) { Media.GIF -> "GIF"; Media.STICKER -> "Sticker"; Media.IMAGE -> if (m.media.once > 0) "View-once photo" else "Photo"; Media.VOICE -> "Voice message"; Media.GIFT -> "Sent a gift"; Media.MUSIC -> "Shared a song"; Media.LINK -> m.media.title; Media.POLL -> "Poll: ${m.media.title}"; Media.DICE -> m.media.title; Media.PRESENT -> "Gift"; Media.ROUND -> "Video message"; Media.CALL -> callName(m); else -> "" }
 }
+
+/** What a call was, in a few words. */
+fun callName(m: Message) = when (m.media?.kind) { Media.TALKED -> if (m.mine) "Outgoing call" else "Incoming call"; Media.DECLINED -> "Declined call"; else -> if (m.mine) "Unanswered call" else "Missed call" }
 
 /**
  * Runs every conversation. [scope] must be single threaded, so the bookkeeping here needs no locks.
@@ -98,6 +112,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     private var pinging = false
     /** Where photos and clips come from that friends send. */
     var camera: Photos? = null
+    var phone: Phone? = null
     /** What disappeared lately, by chat. A friend has still read it, so this keeps an answer from losing its thread. In memory only. */
     private val echo = java.util.concurrent.ConcurrentHashMap<String, List<Message>>()
     private var fading: Job? = null
@@ -128,11 +143,13 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         val game = if (given == null && playIn(theme)) diceOf(words) else ""
         val media = if (game.isEmpty()) given else toss(game); val text = if (game.isEmpty()) words else ""
         val last = if (timersIn(theme)) chat.timer else 0
-        repo.addMessage(Message(newId(), chatId, ME, text, now, media, reply, arrives = arrival(chat, now), effect = if (effectsIn(theme, chat is Group) && media == null) effectOf(effect) else "", lasts = last, goneAt = if (last > 0) now + last else 0))
+        val sent = repo.addMessage(Message(newId(), chatId, ME, text, now, media, reply, arrives = arrival(chat, now), effect = if (effectsIn(theme, chat is Group) && media == null) effectOf(effect) else "", lasts = last, goneAt = if (last > 0) now + last else 0))
         if (last > 0) fade()
         signals.sound("send")
         setLive(chatId, _live.value[chatId]?.copy(error = null) ?: Live())
         slot(chatId).errorAt = 0
+        // Whoever you're on the phone with says something about it instead of writing back.
+        if (phone?.on(chatId) == true) { phone?.tell(chatId, prompts.plain(sent)); repo.editPerson(chatId) { it.copy(seenTs = now()) }; return@launch }
         if (chat is Group) repo.editGroup(chatId) { it.copy(awaiting = true, pings = 0, nextPingAt = rollPing(it, now)) }
         else {
             val urgent = HEAVY.containsMatchIn(text)
@@ -272,6 +289,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         s.job = scope.launch {
             var chat = repo.chat(id) ?: return@launch
             if (chat is Person && chat.blocked) { repo.editChat(id, awaiting = false); return@launch }
+            if (phone?.on(id) == true) return@launch
             val log = recent(id)
             // Everything they could answer disappeared while the app was closed.
             if (chat.timer > 0 && lastMine(log).isEmpty()) { repo.editChat(id, awaiting = false); return@launch }
@@ -554,12 +572,54 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 Force.ROUND -> run(id, first, null, Moment(ROUND_LINE, shoot = Media.ROUND))
                 Force.ONCE -> run(id, first, null, Moment(ONCE_LINE, shoot = Media.IMAGE))
                 Force.BURST -> recent(id).lastOrNull { it.mine }?.let { if (it.reactions.none { r -> id in r.by }) react(it.id, listOf("😭", "💀", "🔥", "❤️", "😂").pick(), id, true) }
-                Force.STORY, Force.LOOK -> {} // Not something they write in a chat. Stories and Social do these.
+                Force.STORY, Force.LOOK, Force.CALL -> {} // Not something they write in a chat. Stories, Social and Calls do these.
                 Force.GOSSIP -> run(id, lore?.let { prompts.gossip(it) } ?: first, null, Moment())
             }
             repo.editPerson(id) { it.copy(greeted = true) }
         }
         s.job?.join()
+    }
+
+    // ---------- calls ----------
+    /** Whether your last messages were about something that can't wait. */
+    suspend fun urgent(id: String) = heavy(recent(id))
+
+    /** They are on the phone now, so nothing they were about to write is sent any more. */
+    suspend fun hush(id: String) { slot(id).let { it.job?.cancelAndJoin(); it.delivering = false; it.again = false }; quiet(id); repo.editPerson(id) { it.copy(awaiting = false, holdUntil = 0, readHold = false, seenTs = now(), onlineUntil = now() + HOUR) } }
+
+    /** The entry a call leaves in the chat. */
+    suspend fun logCall(id: String, mine: Boolean, kind: String, seconds: Int): Message? {
+        val p = repo.friend(id) ?: return null
+        val media = Media(Media.CALL, kind = kind, w = seconds)
+        if (!mine && kind == Media.MISSED) return receive(id, p, "", media)
+        val now = now(); val last = if (timersIn(repo.settings.theme)) p.timer else 0
+        return repo.addMessage(Message(newId(), id, if (mine) ME else id, "", now, media, arrives = if (mine) now else 0, lasts = last, goneAt = if (last > 0) now + last else 0)).also { if (last > 0) fade() }
+    }
+
+    /** They see later that you called, and answer that like a message. */
+    suspend fun missed(id: String) { repo.editPerson(id) { it.copy(awaiting = true, pings = 0, greeted = true, nextPingAt = rollPing(it, now())) }; schedule(id)?.join() }
+
+    /** They write something about a call that came to nothing. */
+    suspend fun about(id: String, nudge: String) {
+        val s = slot(id)
+        if (repo.friend(id)?.let { it.blocked || it.awaiting } != false || s.job?.isActive == true || phone?.on(id) == true || repo.keys.value.gemini.isBlank()) return
+        val job = scope.launch { run(id, nudge, null, Moment()) }
+        s.job = job; job.join()
+    }
+
+    /** After a talk: they feel closer to you, and remember what it was about. The words themselves are thrown away. */
+    suspend fun talked(id: String, message: String, seconds: Int, said: List<Said>) {
+        val now = now()
+        repo.editPerson(id) { it.copy(onlineUntil = now + 6 * MINUTE) }
+        if (seconds < 8) return
+        repo.editPerson(id) { addXp(shiftMood(it, if (seconds > 60) 7.0 else 2.0, now), min(14, 2 + seconds / 60 * 2)).copy(pings = 0, greeted = true, nextPingAt = rollPing(it, now)) }
+        val log = said.joinToString("\n") { "${if (it.mine) "USER" else "FRIEND"}: ${it.text.trim()}" }.takeLast(24_000)
+        if (said.count { it.mine } < 2) return
+        val o = absorb(id, log, call = true) ?: return
+        // In a chat where messages disappear, nothing about the call stays either.
+        if ((repo.friend(id)?.timer ?: 0) > 0) return
+        val gist = o.at("gist").str().trim().replace('\n', ' ').take(160)
+        if (gist.isNotEmpty()) repo.editMessage(message) { m -> m.copy(media = m.media?.copy(by = gist)) }
     }
 
     // ---------- stories ----------
@@ -889,12 +949,21 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     // ---------- the hidden memory vault ----------
     private suspend fun learn(id: String) {
         val p = repo.editPerson(id) { it.copy(sinceMem = 0, memAt = 8 + Random.nextInt(3)) } ?: return
-        val now = now()
         val log = recent(id, 28).filter { it.sender != SYS && !it.deleted }.joinToString("\n") { "${if (it.mine) "USER" else "FRIEND"}: ${prompts.plain(it)}" }
+        absorb(id, log)
+        // One word every few days at most, and three in all.
+        val now = now(); val picked = repo.db.vault().of(id).filter { it.kind == SLANG }
+        if (p.tier > 1 && picked.size < 3 && picked.none { now - it.ts < 5 * DAY }) rubsOff(p, recent(id, 200), picked.mapTo(HashSet()) { it.text })?.let { repo.remember(listOf(Memory(personId = id, kind = SLANG, text = it, ts = now)), 3) }
+    }
+
+    /** Turns something that was said into memories, plans and gossip. Returns the whole answer, or null when there was none. */
+    private suspend fun absorb(id: String, log: String, call: Boolean = false): JsonElement? {
+        val p = repo.friend(id) ?: return null
+        val now = now()
         val have = repo.db.vault().of(id)
-        val o = try { gemini.askJson(prompts.memory(p, have.filter { it.kind != SELF && it.kind != SLANG }, log, now), model = Gemini.LITE) }
-        catch (e: ApiError) { repo.editPerson(id) { it.copy(memAt = 4) }; return } // quiet background work, tried again a few messages later
-        if (o == null || repo.friend(id) == null) return
+        val o = try { gemini.askJson(prompts.memory(p, have.filter { it.kind != SELF && it.kind != SLANG }, log, now, call), model = Gemini.LITE) }
+        catch (e: ApiError) { repo.editPerson(id) { it.copy(memAt = 4) }; return null } // quiet background work, tried again a few messages later
+        if (o == null || repo.friend(id) == null) return null
         val known = have.mapTo(HashSet()) { it.text.lowercase() }
         fun fresh(k: String) = o.at(k).items().map { it.str().trim().take(140) }.filter { it.isNotEmpty() && known.add(it.lowercase()) }.take(2).map { Memory(personId = id, kind = k, text = it, ts = now) }
         val new = (VAULT - "birthday").flatMap(::fresh)
@@ -906,10 +975,8 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         Regex("^(\\d\\d)-(\\d\\d)$").find(o.at("birthday").str().trim())?.let { m ->
             if (prompts.birthdayOf(have) == null && runCatching { LocalDate.of(2024, m.groupValues[1].toInt(), m.groupValues[2].toInt()) }.isSuccess) { repo.remember(listOf(Memory(personId = id, kind = "birthday", text = "Their birthday is ${m.value}", ts = now)), MAX_MEMORIES); repo.editPerson(id) { it.copy(nextPingAt = min(it.nextPingAt, rollPing(it, now))) } }
         }
-        // One word every few days at most, and three in all.
-        val picked = have.filter { it.kind == SLANG }
-        if (p.tier > 1 && picked.size < 3 && picked.none { now - it.ts < 5 * DAY }) rubsOff(p, recent(id, 200), picked.mapTo(HashSet()) { it.text })?.let { repo.remember(listOf(Memory(personId = id, kind = SLANG, text = it, ts = now)), 3) }
         gossip(p, new.filter { it.kind != "inside_jokes" }.map { it.text }, now)
+        return o
     }
 
     /** What one friend tells another. Anything private stays where it was said. */
@@ -932,11 +999,12 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 val p = c as? Person
                 val slot = slot(c.id)
                 val first = p != null && !p.greeted
-                if (slot.job?.isActive == true || c.awaiting || !s.pings && !first) continue
+                if (slot.job?.isActive == true || c.awaiting || !s.pings && !first || phone?.on(c.id) == true) continue
                 if (p != null && Life.sleep(p, now) == Sleep.ASLEEP) { repo.editChat(c.id, nextPingAt = Life.wakeTime(p, now) + between(5 * MINUTE, 60 * MINUTE)); continue }
                 if (!first && repo.me.status == "dnd" && !s.dndPings && p?.attach != "clingy") { repo.editChat(c.id, nextPingAt = now + 30 * MINUTE); continue }
                 val next = rollPing(c, now)
                 if (c.pings >= 3 * Dev.boost) { repo.editChat(c.id, nextPingAt = next); continue } // three unanswered in a row is enough
+                if (p != null && !first && prompts.duePlan(repo.db.vault().plans(p.id), now) == null && phone?.rings(p) == true) { repo.editChat(c.id, nextPingAt = next, pings = c.pings + 1); continue }
                 var ok = false
                 val job = scope.launch {
                     ok = if (p == null) {

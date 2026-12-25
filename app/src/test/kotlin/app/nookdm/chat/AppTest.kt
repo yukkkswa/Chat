@@ -205,7 +205,7 @@ class AppTest {
     @Test fun `every developer trigger puts something in the chat`() = runBlocking {
         try {
             answer = "probably going home soon then ||| ok"; Dev.unlock(); Dev.edit { it.copy(speed = 0, awake = true) }
-            for (f in Force.entries.filter { it.theme.isEmpty() } - Force.STORY - Force.LOOK) { val before = log("theo").firstOrNull()?.ts ?: 0; withTimeout(20_000) { g.engine.force("theo", f).join() }; assertTrue(f.name, log("theo").any { it.sender == "theo" && it.ts > before }); assertTrue(f.name, g.engine.live.value["theo"]?.typing.isNullOrEmpty()) }
+            for (f in Force.entries.filter { it.theme.isEmpty() } - Force.STORY - Force.LOOK - Force.CALL) { val before = log("theo").firstOrNull()?.ts ?: 0; withTimeout(20_000) { g.engine.force("theo", f).join() }; assertTrue(f.name, log("theo").any { it.sender == "theo" && it.ts > before }); assertTrue(f.name, g.engine.live.value["theo"]?.typing.isNullOrEmpty()) }
             assertTrue(log("theo").any { it.media?.type == Media.LINK }); assertTrue(log("theo").any { it.edited && it.was.isNotEmpty() }); assertTrue(Dev.state.value.calls.isNotEmpty()); assertFalse(Dev.state.value.calls.any { "test-gemini" in it.prompt })
         } finally { Dev.reset() }
         assertFalse(Dev.awake); assertEquals(1.0, Dev.pace, 0.0)
