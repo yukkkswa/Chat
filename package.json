@@ -1,6 +1,6 @@
 {
   "name": "nook-dm",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "A DM-only Android chat app with Gemini-powered friends, wrapped with Capacitor.",
   "scripts": {

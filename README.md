@@ -1,8 +1,8 @@
 # Nook
 
-A DM-only Android chat app with a dark, Discord-style look. Your friends are characters written by the Google Gemini API. Each one has their own hidden personality, daily rhythm and memory of you. GitHub builds the APK for you, so you don't need Android Studio or a computer.
+A private Android chat app that looks like Discord, or like WhatsApp, Telegram, Signal, iMessage, Slack or its own Lantern theme. Your friends are AI characters written by the Google Gemini API. They send you friend requests, start out as strangers, and have their own country, clock, sleep, mood and memory of you. GitHub builds the APK for you, so you don't need Android Studio or a computer.
 
-Nook is an independent project. It isn't affiliated with Discord, Google or KLIPY.
+Nook is an independent project. It isn't affiliated with Discord, WhatsApp, Telegram, Signal, Apple, Slack, Google or KLIPY.
 
 ## Get the app on your phone
 
@@ -40,24 +40,32 @@ Every push to `main` starts a build. To start one yourself, open the **Actions**
 
 ### 4. Add your keys
 
-Open Nook, then go to **You > API keys**.
+Open Nook, then go to **You > API Keys**.
 
 | Key | What it's for | Where to get it |
 | --- | --- | --- |
 | Gemini | Required. Friends can't reply without it. | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | KLIPY | GIFs and stickers | [partner.klipy.com](https://partner.klipy.com) |
-| Pexels | Optional photos for friends' profiles | [pexels.com/api](https://www.pexels.com/api/) |
+| Pexels | Optional photos for new friends' profiles | [pexels.com/api](https://www.pexels.com/api/) |
 | Unsplash | Optional, used when there's no Pexels key. Paste the **Access Key**. | [unsplash.com/developers](https://unsplash.com/developers) |
 
-Tap **Check key and load models** to test your Gemini key. Keys are stored on your phone, unencrypted, in the app's private storage, and are only sent to the service they belong to.
+Tap **Check keys** to test them. Each key shows whether it's working. Keys are stored on your phone, unencrypted, in the app's private storage, and are only sent to the service they belong to.
+
+## How friends work
+
+- **Requests.** Up to two people a day send you a request, rolled when you first open the app that day. The first time, at least one always arrives. Accept or ignore them in the **Requests** tab. You can have 10 friends.
+- **They aren't editable.** Nobody can change a friend's name, picture, bio or personality. You can gift them store items.
+- **Strangers first.** A new friend knows nothing about you, and the app never tells them your display name or bio. In group chats they see your username. They get closer over days of chatting.
+- **They sleep.** If someone is asleep in their time zone, your message waits until they wake up. Their profile shows their local time.
+- **Groups.** With two or more friends, tap the round button on Home to make a group. Now and then a friend adds you to one.
 
 ## Good to know
 
-- **Friends texting first.** Android stops background timers, so friends can't write while the app is closed. Nook schedules one notification for the next friend who is due, and the message is written when you open the app.
+- **Friends texting first.** Android stops background timers, so friends can't write while the app is closed. Nook schedules one notification for whoever is due next, and the message is written when you open the app.
 - **Privacy.** Your messages, the photos you upload to a chat and the friend's notes about you go to Google so Gemini can reply. Check [Google's terms](https://ai.google.dev/gemini-api/terms) for how free-tier data is used.
-- **Rate limits.** Free Gemini keys have limits. When the chosen model is busy, Nook tries Flash-Lite. You can turn that off in Settings.
+- **Rate limits.** Free Gemini keys have limits. When the chosen model is busy, Nook tries Flash-Lite. You can turn that off in **API Keys**. New requests, group chats, memories and the friends' own stories use a few extra calls.
 - **Updating.** Builds share a signing key kept in GitHub's cache, so a new APK normally installs over the old one. GitHub deletes caches that go unused for 7 days. If Android then says the app conflicts with an existing one, export a backup, uninstall, install the new APK and import the backup.
-- **Backups.** Go to **You > Backup**. On Android the file is saved to `Documents/Nook`, and the share sheet lets you send it elsewhere. The file isn't encrypted, and it includes chats and hidden memories.
+- **Backups.** Go to **You > Data & Backup**. On Android the file is saved to `Documents/Nook`, and the share sheet lets you send it elsewhere. The file isn't encrypted, and it includes chats and hidden memories. Version 1 backups still import.
 
 ## Files
 
