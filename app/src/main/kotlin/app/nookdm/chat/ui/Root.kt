@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -120,10 +123,19 @@ private fun BannerHost() {
     var last by remember { mutableStateOf<Banner?>(null) }; var on by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { u.graph.banners.collect { last = it; on = true } }
     LaunchedEffect(last) { if (last != null) { delay(4200); on = false } }
+    // Opening the chat it is about is as good as reading it.
+    val viewing by u.graph.viewing.collectAsState()
+    LaunchedEffect(viewing) { if (viewing != null && viewing == last?.chatId) on = false }
     AnimatedVisibility(on && last != null, Modifier.fillMaxWidth(), enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
         val b = last ?: return@AnimatedVisibility
-        Row(Modifier.statusBarsPadding().padding(10.dp).shadow(12.dp, RoundedCornerShape(18.dp)).background(s.sheet).clickable { on = false; if (b.chatId.isEmpty()) u.go(Ui.FRIENDS) else u.open(b.chatId) }.fillMaxWidth().padding(13.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Avatar(b.person, 40.dp, deco = false, ring = s.card); Column(Modifier.weight(1f)) { Txt(b.title, size = 15.5f, color = s.bright, weight = FontWeight.Bold, lines = 1); Txt(b.text, size = 14.5f, color = s.soft, lines = 2) }
+        val tap = Modifier.clickable { on = false; if (b.chatId.isEmpty()) u.go(Ui.FRIENDS) else u.open(b.chatId) }
+        // Each app drops its own kind of card: Discord's flat slab, Signal's rounded one, Telegram's floating pill.
+        val shape = RoundedCornerShape(when (s.id) { "telegram" -> 26.dp; "signal" -> 18.dp; else -> 10.dp })
+        val card = Modifier.statusBarsPadding().padding(horizontal = if (s.id == "discord") 6.dp else 10.dp, vertical = 6.dp).shadow(12.dp, shape)
+            .background(s.sheet, shape).then(if (s.id == "telegram") Modifier.border(1.dp, Color.White.copy(alpha = .1f), shape) else Modifier)
+        Row(card.then(tap).fillMaxWidth().padding(13.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Avatar(b.person, if (s.id == "discord") 36.dp else 44.dp, deco = false, ring = s.card)
+            Column(Modifier.weight(1f)) { Txt(b.title, size = if (s.id == "discord") 14.5f else 15.5f, color = s.bright, weight = if (s.id == "signal") FontWeight.SemiBold else FontWeight.Bold, lines = 1); Txt(b.text, size = 14.5f, color = s.soft, lines = if (s.id == "discord") 2 else 1) }
         }
     }
 }

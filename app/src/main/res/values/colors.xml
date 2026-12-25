@@ -2,4 +2,5 @@
 <resources>
     <color name="nook_background">#1E1F22</color>
     <color name="nook_blurple">#5865F2</color>
+    <color name="nook_icon">#0B0B0D</color>
 </resources>

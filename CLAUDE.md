@@ -20,11 +20,11 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 | --- | --- |
 | `NookApp.kt` | `Graph`, the hand-made dependency graph, and the glue between engine, sounds and notifications |
 | `data/` | Room entities and DAOs, `Repo` (StateFlows over the account that is logged in), `Auth` (`AuthRepository`, accounts, password hashing), preferences, key encryption, `Backup` and `Legacy` (v1 and v2 import) |
-| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state) |
-| `net/` | Gemini, KLIPY, Pexels, Unsplash. `Hosts` lets tests use a local server |
+| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `TestCall` (voice call) |
+| `net/` | Gemini, its Live API for calls (`LiveSocket`), KLIPY, Pexels, Unsplash. `Hosts` lets tests use a local server |
 | `backup/` | Automatic copy through MediaStore, v2 WebView import |
-| `audio/` | Sound packs made from PCM with `AudioTrack` |
-| `work/` | `LifeWorker`, scheduling, notifications |
+| `audio/` | Sound packs made from PCM with `AudioTrack`, and `CallAudio` (microphone and speaker of a call) |
+| `work/` | `LifeWorker`, scheduling, notifications and their Reply and Mark as read buttons |
 | `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages |
 
 `app/src/main/assets/`: `personas.json`, `world.json`, `emoji.json`. Room schemas are in `app/schemas` and are committed.
@@ -56,11 +56,28 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 - It's the only place where a person can change a friend's tier, mood or energy.
 - The log keeps the last requests to Gemini and never an API key.
 
+## Notifications
+
+- A message in the open chat only plays its sound. Any other chat shows a banner, or a notification when the app is closed. A banner leaves when its chat opens.
+- A notification carries its `accountId`. Its buttons do nothing when another account is logged in.
+- "Hide message text" is applied once, in `ChatEngine.receive`, so new places that show a message get it for free. Never put a person's own reply in a notification while it is on.
+
+## Calls
+
+- Only the test call in Developer Mode exists so far. Real calls come later and build on `LiveSocket` and `CallAudio`.
+- The microphone is asked for when a call starts and stops when the sheet or the app closes. Nothing said is saved.
+- The Live API takes the key in the address, so never log or show that address.
+- A friend keeps one voice, from `voiceFor`.
+
 ## Themes
 
 Three themes, and each is a full layout, not a palette: navigation, top bar, list rows, bubbles and tails, read marks, composer, settings and profile all differ. A new screen or element needs a decision for each of `discord`, `signal` and `telegram`. A removed or unknown theme in an old file becomes `discord`. Run the screenshot tests and look at all three after a UI change.
 
 Don't make claims a theme's app makes but Nook can't keep, such as encryption.
+
+## Icon
+
+A yellow (`#FFD21F`) watcher on black (`#0B0B0D`), one shape with two holes for eyes. `ic_nook_foreground` is the launcher, splash and first screen, `ic_stat_nook` the status bar. Two colors only.
 
 ## Emoji, GIFs and pictures
 

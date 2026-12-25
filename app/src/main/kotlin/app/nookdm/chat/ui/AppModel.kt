@@ -129,6 +129,7 @@ sealed interface Sheet {
     data object NewPassword : Sheet
     data object DeleteAccount : Sheet
     data class DevCall(val call: app.nookdm.chat.engine.Call) : Sheet
+    data class TestCall(val id: String) : Sheet
 }
 
 class Option(val icon: androidx.compose.ui.graphics.vector.ImageVector, val label: String, val count: Int = 0, val danger: Boolean = false, val go: () -> Unit)

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,9 +17,11 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person as Sender
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.IconCompat
+import androidx.core.net.toUri
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -38,6 +41,7 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Wakes up with the app closed: friends check their clocks, answer, text first and send requests. */
@@ -73,8 +77,15 @@ object Background {
     }
 }
 
+/** How a notification should look and what it may give away. */
+data class Look(val theme: String, val hideText: Boolean, val account: String)
+
 class Notifier(private val context: Context) {
-    companion object { const val DMS = "dms"; const val EXTRA_CHAT = "chat"; const val FRIENDS = "friends" }
+    companion object {
+        const val DMS = "dms"; const val EXTRA_CHAT = "chat"; const val EXTRA_ACCOUNT = "account"; const val FRIENDS = "friends"
+        const val REPLY = "app.nookdm.chat.REPLY"; const val READ = "app.nookdm.chat.READ"; const val KEY_TEXT = "text"
+        private fun tint(theme: String) = when (theme) { "signal" -> 0xFF2C6BED; "telegram" -> 0xFF4A9BE8; else -> 0xFF5865F2 }.toInt()
+    }
     private val manager = NotificationManagerCompat.from(context)
 
     init {
@@ -85,18 +96,43 @@ class Notifier(private val context: Context) {
 
     val allowed: Boolean get() = manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
-    /** [chatId] is empty for a friend request. */
-    @android.annotation.SuppressLint("MissingPermission")
-    suspend fun show(chatId: String, from: Person?, title: String, text: String, group: Boolean) {
+    private fun showing(tag: String) = context.getSystemService(NotificationManager::class.java).activeNotifications.find { it.tag == tag }?.notification
+
+    /** [chatId] is empty for a friend request, which has nothing to reply to. */
+    suspend fun show(chatId: String, from: Person?, title: String, text: String, group: Boolean, look: Look) {
         if (!allowed) return
         val tag = chatId.ifEmpty { FRIENDS }
         val icon = from?.let { portrait(it) }
         val sender = Sender.Builder().setName(from?.shown ?: title).setKey(from?.id ?: tag).apply { if (icon != null) setIcon(IconCompat.createWithBitmap(icon)) }.build()
-        val old = context.getSystemService(NotificationManager::class.java).activeNotifications.find { it.tag == tag }?.notification?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
+        // Turning the text off also takes away what an earlier notification already shows.
+        val old = if (look.hideText) null else showing(tag)?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
         val style = (old ?: NotificationCompat.MessagingStyle(Sender.Builder().setName("You").build())).setGroupConversation(group).setConversationTitle(if (group) title else null).addMessage(text, System.currentTimeMillis(), sender)
+        post(chatId, title, text, style, icon, look, quiet = false)
+    }
+
+    /** Adds your answer to the notification. Android shows a spinner until the notification changes. */
+    fun replied(chatId: String, text: String, look: Look) {
+        val n = showing(chatId) ?: return
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) ?: return
+        style.addMessage(if (look.hideText) "Reply sent" else text, System.currentTimeMillis(), null as Sender?)
+        post(chatId, n.extras.getCharSequence("android.title")?.toString().orEmpty(), if (look.hideText) "Reply sent" else text, style, null, look, quiet = true)
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun post(chatId: String, title: String, text: String, style: NotificationCompat.MessagingStyle, icon: Bitmap?, look: Look, quiet: Boolean) {
+        val tag = chatId.ifEmpty { FRIENDS }
         val open = PendingIntent.getActivity(context, tag.hashCode(), Intent(context, MainActivity::class.java).setAction("open.$tag").putExtra(EXTRA_CHAT, tag).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(context, DMS).setSmallIcon(R.drawable.ic_stat_nook).setColor(0xFF5865F2.toInt()).setContentTitle(title).setContentText(text).setStyle(style).setLargeIcon(icon).setContentIntent(open).setAutoCancel(true).setCategory(NotificationCompat.CATEGORY_MESSAGE).setPriority(NotificationCompat.PRIORITY_HIGH).build()
-        manager.notify(tag, 1, n)
+        val n = NotificationCompat.Builder(context, DMS).setSmallIcon(R.drawable.ic_stat_nook).setColor(tint(look.theme)).setContentTitle(title).setContentText(text).setStyle(style).setLargeIcon(icon).setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(quiet).setCategory(NotificationCompat.CATEGORY_MESSAGE).setPriority(NotificationCompat.PRIORITY_HIGH)
+        if (chatId.isNotEmpty()) {
+            fun to(action: String, flags: Int) = PendingIntent.getBroadcast(context, "$action.$chatId".hashCode(), Intent(context, NotificationActions::class.java).setAction(action).setData("nook:$chatId".toUri()).putExtra(EXTRA_CHAT, chatId).putExtra(EXTRA_ACCOUNT, look.account), flags or PendingIntent.FLAG_UPDATE_CURRENT)
+            // The reply has to be mutable so Android can put the typed text in it.
+            val reply = NotificationCompat.Action.Builder(R.drawable.ic_stat_nook, "Reply", to(REPLY, if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+                .addRemoteInput(RemoteInput.Builder(KEY_TEXT).setLabel("Message").build()).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).setShowsUserInterface(false).setAllowGeneratedReplies(false).build()
+            val read = NotificationCompat.Action.Builder(R.drawable.ic_stat_nook, if (look.theme == "signal") "Mark as read" else "Mark as Read", to(READ, PendingIntent.FLAG_IMMUTABLE))
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ).setShowsUserInterface(false).build()
+            n.addAction(reply).addAction(read)
+        }
+        manager.notify(tag, 1, n.build())
     }
 
     fun clear(chatId: String) = manager.cancel(chatId, 1)
@@ -118,5 +154,17 @@ class Notifier(private val context: Context) {
         val letter = p.shown.codePoints().toArray().firstOrNull { Character.isLetterOrDigit(it) }?.let { String(Character.toChars(it)).uppercase() } ?: "?"
         c.drawText(letter, size / 2f, size / 2f - (paint.ascent() + paint.descent()) / 2, paint)
         return out
+    }
+}
+
+/** Reply and Mark as read, without opening the app. */
+class NotificationActions : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val chat = intent.getStringExtra(Notifier.EXTRA_CHAT) ?: return
+        val account = intent.getStringExtra(Notifier.EXTRA_ACCOUNT) ?: return
+        val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_TEXT)?.toString()?.trim().orEmpty()
+        val graph = (context.applicationContext as NookApp).graph
+        val done = goAsync()
+        graph.scope.launch { try { graph.fromNotification(intent.action.orEmpty(), chat, account, text) } finally { done?.finish() } }
     }
 }

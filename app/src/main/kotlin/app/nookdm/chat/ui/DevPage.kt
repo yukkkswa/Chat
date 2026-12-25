@@ -1,5 +1,9 @@
 package app.nookdm.chat.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,21 +20,31 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nookdm.chat.data.TIERS
 import app.nookdm.chat.data.TIER_XP
 import app.nookdm.chat.engine.Call
+import app.nookdm.chat.engine.CallPhase
+import app.nookdm.chat.engine.CallState
 import app.nookdm.chat.engine.Dev
 import app.nookdm.chat.engine.Force
 import app.nookdm.chat.engine.Life
+import app.nookdm.chat.engine.TestCall
 import app.nookdm.chat.engine.tierOf
 import kotlin.math.roundToInt
 
@@ -85,6 +99,13 @@ fun DevPage() {
         }
     }
 
+    if (f != null) {
+        Label("Calls")
+        val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) u.show(Sheet.TestCall(f.id)) else u.say("Allow the microphone for Nook in Android's settings") }
+        val context = LocalContext.current
+        Card { Item(Ic.sound, "Test call with ${f.shown}", "Talks out loud. Your voice goes to Google while it lasts", onClick = { if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) u.show(Sheet.TestCall(f.id)) else mic.launch(Manifest.permission.RECORD_AUDIO) }) }
+    }
+
     Label("App")
     Card {
         Item(Ic.spark, "Show What's New", onClick = { u.show(Sheet.WhatsNew) }); Gap()
@@ -107,5 +128,30 @@ fun DevCallView(c: Call) {
     for ((n, t) in listOf("Response" to c.reply, "Prompt" to c.prompt)) {
         Label(n)
         SelectionContainer(Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(s.deep, RoundedCornerShape(10.dp)).horizontalScroll(rememberScrollState()).padding(12.dp)) { Text(t.ifEmpty { "Empty" }, color = s.text, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace, softWrap = false) }
+    }
+}
+
+@Composable
+fun TestCallView(id: String, close: () -> Unit) {
+    val s = skin; val u = ui; val p = snap.friend(id) ?: return
+    var call by remember { mutableStateOf<TestCall?>(null) }
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(id, again) { call = u.graph.testCall(id) }
+    // Leaving the sheet hangs up, and so does leaving the app.
+    DisposableEffect(Unit) { onDispose { u.graph.endCall() } }
+    val c = call?.state?.collectAsState()?.value ?: CallState()
+    // A screen that turns off puts the app away, and that hangs up.
+    val view = LocalView.current
+    DisposableEffect(c.phase) { view.keepScreenOn = c.phase != CallPhase.ENDED; onDispose { view.keepScreenOn = false } }
+    Title(p.shown)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp), Arrangement.spacedBy(6.dp)) {
+        Txt(when (c.phase) { CallPhase.CONNECTING -> "Connecting..."; CallPhase.LIVE -> "On the call. Say something."; CallPhase.ENDED -> c.note }, size = 15.5f, color = if (c.phase == CallPhase.LIVE) Online else s.bright, weight = FontWeight.SemiBold)
+        // What a tester needs when something is off: is sound going out, and is any coming back.
+        if (c.model.isNotEmpty()) Txt("${c.model}, voice ${c.voice}. Sent ${c.sent / 32000}s, received ${c.received / 48000}s.", size = 12.5f, color = s.muted)
+        for (l in c.lines) Txt("${if (l.mine) "You" else p.shown}: ${l.text.trim()}", size = 14f, color = if (l.mine) s.soft else s.text)
+    }
+    Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(10.dp)) {
+        if (c.phase == CallPhase.ENDED) { Btn("Call again", Modifier.weight(1f)) { again++ }; Btn("Close", Modifier.weight(1f), Tone.SOFT, onClick = close) }
+        else Btn("Hang up", Modifier.weight(1f), Tone.DANGER) { u.graph.endCall() }
     }
 }

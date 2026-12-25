@@ -73,6 +73,9 @@ fun previewOf(m: Message): String = when {
  * Runs every conversation. [scope] must be single threaded, so the bookkeeping here needs no locks.
  * All of it works without a screen: WorkManager calls [sweep] when the app is closed.
  */
+/** Stands in for a message when the person hides message text. */
+const val HIDDEN = "New message"
+
 class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val files: MediaFiles, private val signals: Signals, private val scope: CoroutineScope) {
     val prompts = Prompts(repo)
     private class Slot { var job: Job? = null; var delivering = false; var again = false; var errorAt = 0L }
@@ -539,7 +542,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         val silent = chat.muted || repo.friend(from.id)?.muted == true || me.status == "dnd" && repo.settings.dndQuiet
         repo.editChat(chatId, awaiting = false, unread = if (open) 0 else chat.unread + 1)
         if (open) { if (!silent) signals.sound("receive") }
-        else signals.alert(chatId, from, chat.title, (if (chat is Group) "${from.shown}: " else "") + previewOf(m), silent)
+        else signals.alert(chatId, from, chat.title, if (repo.settings.hideText) HIDDEN else (if (chat is Group) "${from.shown}: " else "") + previewOf(m), silent)
         return m
     }
 

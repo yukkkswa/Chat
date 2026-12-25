@@ -327,6 +327,8 @@ data class Settings(
     val sounds: Boolean = true,
     val vibration: Boolean = true,
     val notifications: Boolean = true,
+    /** Notifications and banners say "New message" instead of what was written. */
+    val hideText: Boolean = false,
     val dndQuiet: Boolean = true,
     val dndPings: Boolean = false,
     val pings: Boolean = true,

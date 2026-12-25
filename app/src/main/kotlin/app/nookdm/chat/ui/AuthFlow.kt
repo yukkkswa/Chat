@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
@@ -48,9 +50,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.nookdm.chat.R
 import app.nookdm.chat.Welcome
 import app.nookdm.chat.data.AccountInfo
 import app.nookdm.chat.data.AuthError
@@ -132,17 +136,12 @@ private fun ColumnScope.Landing(found: Backup?, claims: Boolean, me: Profile?, s
     }
 }
 
-/** The picture on the first screen. Discord gets a friendly crowd, Signal a quiet icon, Telegram its plane. */
+/** Nook's own icon on the first screen, cut the way each theme cuts its tiles. */
 @Composable
 private fun Mark() {
-    val s = skin
-    when (s.id) {
-        "telegram" -> Box(Modifier.size(118.dp).background(Brush.verticalGradient(listOf(Color(0xFF6AB8F0), Color(0xFF2F87CB))), CircleShape), Alignment.Center) { Icon(s.send, null, Modifier.size(62.dp), Color.White) }
-        "signal" -> Box(Modifier.size(104.dp).background(s.card, RoundedCornerShape(30.dp)), Alignment.Center) { Icon(Ic.msg, null, Modifier.size(50.dp), s.link) }
-        else -> Box(Modifier.size(190.dp, 118.dp)) {
-            for ((i, e) in listOf("🦊", "👋", "🎧").withIndex()) Box(Modifier.align(Alignment.Center).offset(x = ((i - 1) * 58).dp, y = if (i == 1) (-8).dp else 14.dp).size(if (i == 1) 92.dp else 70.dp).background(if (i == 1) s.accent else s.card, RoundedCornerShape(28.dp)), Alignment.Center) { Twemoji(e, if (i == 1) 50.dp else 36.dp, i == 1) }
-        }
-    }
+    val shape = when (skin.id) { "telegram" -> CircleShape; "signal" -> RoundedCornerShape(30.dp); else -> RoundedCornerShape(38.dp) }
+    // The drawing has the wide empty edge launchers cut off, so it is drawn larger than its tile.
+    Box(Modifier.size(116.dp).clip(shape).background(Color(0xFF0B0B0D)), Alignment.Center) { Image(painterResource(R.drawable.ic_nook_foreground), null, Modifier.requiredSize(174.dp)) }
 }
 
 @Composable

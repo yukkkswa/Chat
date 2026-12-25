@@ -3,6 +3,7 @@ package app.nookdm.chat
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import androidx.core.app.NotificationCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -13,6 +14,7 @@ import app.nookdm.chat.engine.Dev
 import app.nookdm.chat.engine.Force
 import app.nookdm.chat.net.Hosts
 import app.nookdm.chat.work.Background
+import app.nookdm.chat.work.Notifier
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -195,5 +197,38 @@ class AppTest {
     @Test fun `everyone in a group can answer and nobody keeps typing`() = runBlocking {
         answer = """[{"who":"maya.exe","text":"no way"},{"who":"theo.exe","text":"way"},{"who":"rin.exe","text":"lol"}]"""; val n = log("gc").size; g.engine.send("gc", "did you see that"); wait("a group answer") { g.repo.editGroup("gc") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.engine.sweep(true); log("gc").size > n + 1 }
         wait("no dots") { g.engine.live.value["gc"]?.typing.isNullOrEmpty() }
+    }
+
+    private val manager get() = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private fun note(id: String) = manager.activeNotifications.find { it.tag == id }?.notification
+    private fun lines(id: String) = note(id)?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }?.messages?.map { it.text.toString() }.orEmpty()
+    private val maya get() = g.repo.friend("maya")!!
+
+    @Test fun `a reply from the notification is sent, shown and gets an answer`() = runBlocking {
+        g.alert("maya", maya, "Maya", "u up", false); wait("the notification") { note("maya") != null }
+        assertEquals(listOf("Reply", "Mark as Read"), note("maya")!!.actions.map { it.title.toString() }); assertEquals(1, note("maya")!!.actions[0].remoteInputs.size)
+        g.fromNotification(Notifier.REPLY, "maya", g.repo.session.value!!, "yeah whats up")
+        assertTrue(log("maya").any { it.mine && it.text == "yeah whats up" }); assertEquals(0, maya.unread); assertEquals(listOf("u up", "yeah whats up"), lines("maya"))
+        g.fromNotification(Notifier.READ, "maya", g.repo.session.value!!, ""); assertNull(note("maya"))
+    }
+
+    @Test fun `a notification from another account can't write into this one`() = runBlocking {
+        g.alert("maya", maya, "Maya", "u up", false); wait("the notification") { note("maya") != null }
+        g.fromNotification(Notifier.REPLY, "maya", "somebody-else", "wrong world")
+        assertTrue(log("maya").none { it.text == "wrong world" }); assertNull(note("maya"))
+    }
+
+    @Test fun `hidden text stays out of the notification, but a friend request still says what it is`() = runBlocking {
+        g.repo.editSettings { it.copy(hideText = true) }; g.repo.editMe { it.copy(status = "online") }; answer = "a very private thing"
+        g.engine.send("jonah", "tell me"); wait("the answer") { g.repo.editPerson("jonah") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.live(); note("jonah") != null }
+        assertTrue(lines("jonah").all { it == "New message" })
+        g.fromNotification(Notifier.REPLY, "jonah", g.repo.session.value!!, "my secret"); assertFalse(note("jonah")?.extras.toString().contains("secret")); assertTrue(lines("jonah").none { "secret" in it })
+        g.alert("", maya, "Maya", "sent you a friend request", false); wait("the request") { note(Notifier.FRIENDS) != null }
+        assertEquals(listOf("sent you a friend request"), lines(Notifier.FRIENDS)); assertNull(note(Notifier.FRIENDS)!!.actions)
+    }
+
+    @Test fun `a group notification names the sender once`() = runBlocking {
+        g.alert("gc", maya, "no plans club", "Maya: hey", false); wait("the notification") { note("gc") != null }
+        assertEquals(listOf("hey"), lines("gc"))
     }
 }

@@ -53,7 +53,7 @@ abstract class Shots(private val theme: String) {
     @Test open fun main() {
         start()
         go { closeAll() }; shot("1home"); go { open("maya") }; shot("2chat"); go { back(); open("gc") }; shot("3group"); go { back(); profile("maya") }; shot("4profile"); go { home(); go(Ui.YOU) }; shot("5settings"); go { go(Ui.STORE) }; shot("6store")
-        go { home(); open("gc") }; dots("gc", "maya", "theo"); shot("3typing"); dots("gc"); go { home(); open("maya", "m2") }; shot("2jump"); go { home() }
+        go { home(); open("gc") }; dots("gc", "maya", "theo"); shot("3typing"); dots("gc"); go { home() }; runBlocking { graph.banners.emit(Banner("maya", graph.repo.friend("maya"), "Maya", "ok watch this")) }; shot("3banner"); go { home(); open("maya", "m2") }; shot("2jump"); go { home() }
         more()
     }
     open fun more() {}
@@ -90,7 +90,7 @@ abstract class Shots(private val theme: String) {
         go { closeAll(); show(Sheet.Accounts) }; shot("9accounts"); go { closeAll(); show(Sheet.DeleteAccount) }; shot("9delete")
         for (p in listOf("account", "about")) { go { home(); page(p) }; shot("page-$p") }
         go { home(); profile("me") }; shot("4me")
-        Dev.unlock(); Dev.log { Call(System.currentTimeMillis(), "gemini-flash", 200, 2140, 1830, 212, 24, "be maya", "nah ||| im good") }; go { home(); page("dev") }; shot("page-dev"); Dev.reset()
+        Dev.unlock(); Dev.log { Call(System.currentTimeMillis(), "gemini-flash", 200, 2140, 1830, 212, 24, "be maya", "nah ||| im good") }; go { home(); page("dev") }; shot("page-dev"); go { show(Sheet.TestCall("maya")) }; shot("9testcall"); go { closeAll() }; Dev.reset()
         door()
     }
 }

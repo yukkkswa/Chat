@@ -6,6 +6,9 @@ import android.os.Build
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.work.Configuration
+import app.nookdm.chat.audio.CallAudio
+import app.nookdm.chat.audio.PhoneAudio
 import app.nookdm.chat.audio.SoundPlayer
 import app.nookdm.chat.backup.BackupStore
 import app.nookdm.chat.backup.WebImport
@@ -19,17 +22,20 @@ import app.nookdm.chat.data.PrefsStore
 import app.nookdm.chat.data.Repo
 import app.nookdm.chat.engine.ChatEngine
 import app.nookdm.chat.engine.Emoji
+import app.nookdm.chat.engine.ON_A_CALL
 import app.nookdm.chat.engine.Signals
 import app.nookdm.chat.engine.Social
+import app.nookdm.chat.engine.TestCall
 import app.nookdm.chat.engine.World
+import app.nookdm.chat.engine.voiceFor
 import app.nookdm.chat.net.Gemini
 import app.nookdm.chat.net.Hosts
 import app.nookdm.chat.net.Http
 import app.nookdm.chat.net.Klipy
 import app.nookdm.chat.net.Photos
 import app.nookdm.chat.work.Background
+import app.nookdm.chat.work.Look
 import app.nookdm.chat.work.Notifier
-import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -84,7 +90,7 @@ sealed interface Welcome {
 }
 
 /** Everything the app is made of, built once. */
-class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDatabase = NookDatabase.open(app), prefsFile: String = "nook") : Signals {
+class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db: NookDatabase = NookDatabase.open(app), prefsFile: String = "nook") : Signals {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     /** One thread for everything friends do, so they never trip over each other. */
     private val life = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
@@ -103,7 +109,7 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
     val social = Social(repo, gemini, photos, engine, this)
     val backup = BackupStore(app, repo, files, scope)
     /** Swap this for a server backed one and the screens stay as they are. */
-    val auth: AuthRepository = LocalAuthRepository(repo, scope) { engine.stopAll(); notifier.clearAll(); onScreen = null; openChat = null }
+    val auth: AuthRepository = LocalAuthRepository(repo, scope) { engine.stopAll(); notifier.clearAll(); endCall(); onScreen = null; openChat = null; viewing.value = null }
     val welcome = MutableStateFlow<Welcome>(Welcome.Checking)
     val banners = MutableSharedFlow<Banner>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -112,6 +118,8 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
     @Volatile override var foreground = false
         private set
     private var onScreen: String? = null
+    /** The chat that is open, for banners that should get out of its way. */
+    val viewing = MutableStateFlow<String?>(null)
     private var ticker: Job? = null
     private val turn = Mutex()
 
@@ -136,12 +144,15 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
     private fun wentAway() {
         foreground = false
         openChat = null
+        // The microphone never stays on behind your back.
+        endCall()
         ticker?.cancel()
         scope.launch { withContext(life.coroutineContext.minusKey(Job)) { social.boost() }; backup.write(); scheduleNext() }
     }
 
     fun show(chatId: String?) {
         onScreen = chatId
+        viewing.value = chatId
         openChat = if (foreground) chatId else null
         if (chatId != null) { engine.read(chatId); notifier.clear(chatId) }
     }
@@ -200,8 +211,37 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
 
     fun scheduleNext(after: Boolean = false) = Background.wakeAt(app, if (repo.session.value == null) null else social.nextDue(System.currentTimeMillis()), after)
 
+    /** Developer Mode's test call, the only one there can be. */
+    var call: TestCall? = null
+        private set
+
+    suspend fun testCall(id: String, audio: CallAudio = PhoneAudio(app)): TestCall? {
+        val p = repo.friend(id) ?: return null
+        endCall()
+        val system = engine.prompts.system(p, System.currentTimeMillis()) + "\n\n" + ON_A_CALL
+        return TestCall(http.client, hosts, repo.keys.value.gemini, audio, voiceFor(p), system).also { call = it; it.start() }
+    }
+
+    fun endCall() { call?.hangUp(); call = null }
+
     /** Developer Mode: runs the background worker now instead of on its own schedule. */
     fun runWorker() = Background.now(app)
+
+    // ---------- from a notification ----------
+    private fun look() = Look(repo.settings.theme, repo.settings.hideText, repo.session.value.orEmpty())
+
+    suspend fun fromNotification(action: String, chatId: String, account: String, text: String) {
+        repo.awaitReady()
+        // A notification that outlived its account must not write into another one.
+        if (repo.session.value != account || repo.chat(chatId) == null) { notifier.clear(chatId); return }
+        engine.read(chatId)
+        if (action != Notifier.REPLY || text.isEmpty()) { notifier.clear(chatId); return }
+        engine.send(chatId, text.take(2000)).join()
+        notifier.replied(chatId, text.take(2000), look())
+        backup.open = true
+        // The answer may take longer than Android lets this run, so the worker picks it up.
+        runWorker(); scheduleNext()
+    }
 
     // ---------- signals from the engine ----------
     override fun sound(kind: String) {
@@ -217,7 +257,7 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
             if (!quiet) { if (s.sounds) sounds.play(s.theme, "notif"); if (s.vibration) sounds.buzz(18) }
         } else if (s.notifications && !quiet && notifier.allowed) {
             val group = repo.group(chatId) != null
-            scope.launch { notifier.show(chatId, person, title, text, group); if (s.sounds) sounds.play(s.theme, "notif") }
+            scope.launch { notifier.show(chatId, person, title, if (group && person != null) text.removePrefix("${person.shown}: ") else text, group, look()); if (s.sounds) sounds.play(s.theme, "notif") }
         }
     }
 }
