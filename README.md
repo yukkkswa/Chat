@@ -1,99 +1,77 @@
 # Nook
 
-A private Android chat app that looks like Discord, or like WhatsApp, Telegram, Signal, iMessage, Slack or its own Lantern theme. Your friends are AI characters written by the Google Gemini API. They send you friend requests, start out as strangers, and have their own country, clock, sleep, mood and memory of you. GitHub builds the APK for you, so you don't need Android Studio or a computer.
+A private Android chat app whose friends are AI characters written by the Google Gemini API. They send you friend requests, start out as strangers, and have their own country, clock, sleep, week, mood and memory of you. It can look like Discord, WhatsApp, Telegram, Signal, iMessage or Slack, or use its own theme, Lantern.
 
-Nook is an independent project. It isn't affiliated with Discord, WhatsApp, Telegram, Signal, Apple, Slack, Google or KLIPY.
+Nook is written in Kotlin and Jetpack Compose. GitHub builds the APK, so a phone browser is all you need.
 
-## Get the app on your phone
+Nook is an independent project. It isn't affiliated with Discord, WhatsApp, Telegram, Signal, Apple, Slack, Spotify, Google or KLIPY.
 
-### 1. Put the files on GitHub
+## Set it up from your phone
 
-If this repository is already on GitHub, skip to step 2.
+Turn on "Desktop site" in your browser menu if GitHub hides a button.
 
-**From a phone browser**
+### 1. Make your signing key (once)
 
-1. Go to [github.com/new](https://github.com/new) and create an empty repository. Private is fine.
-2. Tap **uploading an existing file**, then pick the files in this project. Turn on "Desktop site" in your browser menu if you don't see the link.
-3. Phones often drop folders when uploading. For the files listed below, use **Add file > Create new file** instead. Type the full path as the name, because each `/` makes a folder, then paste the contents:
-   - `.github/workflows/build.yml`
-   - `scripts/setup-android.mjs`
-   - `www/index.html`
-4. Commit to the `main` branch.
+Android only installs an update that is signed with the same key as the app you already have. This makes that key.
 
-**From a computer**
+1. Open the **Actions** tab, choose **Generate Keystore**, then tap **Run workflow**.
+2. Type a password with 16 or more letters and numbers. Save it in your password manager. Leave the other fields as they are.
+3. When the run is green, open it and download **nook-keystore** under **Artifacts**. Unzip it.
+4. Open `nook-keystore-base64.txt` and copy everything in it.
+5. Go to **Settings > Secrets and variables > Actions > New repository secret** and add these four:
 
-```bash
-git remote add origin https://github.com/YOUR_NAME/YOUR_REPO.git
-git push -u origin HEAD:main
-```
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Everything in the text file |
+| `KEYSTORE_PASSWORD` | Your password |
+| `KEY_ALIAS` | `nook`, unless you changed it |
+| `KEY_PASSWORD` | The same password again |
 
-### 2. Let GitHub build it
+6. Keep the zip somewhere private. If you lose it and the secrets, you can't update the app without reinstalling it.
+7. Delete the **Generate Keystore** run. In a public repository, anyone signed in to GitHub can download the file until it expires after a day. It's encrypted with your password, so make the password a long one.
 
-Every push to `main` starts a build. To start one yourself, open the **Actions** tab, choose **Build Android APK**, then tap **Run workflow**.
+### 2. Build the app
 
-### 3. Download and install
+Open **Actions > Build Android APK** and tap **Run workflow**. Every push to `main` also starts a build.
 
-1. In the **Actions** tab, open the newest run with a green tick.
-2. Under **Artifacts**, tap **app-debug**. You need to be signed in to GitHub.
-3. Unzip the download and open `app-debug.apk`.
-4. Android will ask you to allow installs from your browser or file manager. Allow it, then tap **Install**.
+Without the secrets the build still works, but it uses a temporary key and shows a warning. GitHub can delete that key after 7 days without a build, and then updates stop installing.
 
-### 4. Add your keys
+### 3. Install it
 
-Open Nook, then go to **You > API Keys**.
+1. Open the newest green run and download **app-debug** under **Artifacts**. You need to be signed in.
+2. Unzip it and open `app-debug.apk`.
+3. Allow installs from your browser or file manager if Android asks, then tap **Install**.
+
+If Android says the app conflicts with an existing one, the keys are different. Export a backup in **Data & Backup**, uninstall Nook, install the new APK and choose the backup file on the first screen.
+
+### 4. Add your API keys
+
+Open Nook and go to **Settings > API Keys**.
 
 | Key | What it's for | Where to get it |
 | --- | --- | --- |
-| Gemini | Required. Friends can't reply without it. | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| Gemini | Needed. Friends can't reply without it. | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | KLIPY | GIFs and stickers | [partner.klipy.com](https://partner.klipy.com) |
-| Pexels | Optional photos for new friends' profiles | [pexels.com/api](https://www.pexels.com/api/) |
+| Pexels | Optional photos for new friends | [pexels.com/api](https://www.pexels.com/api/) |
 | Unsplash | Optional, used when there's no Pexels key. Paste the **Access Key**. | [unsplash.com/developers](https://unsplash.com/developers) |
 
-Tap **Check keys** to test them. Each key shows whether it's working. Keys are stored on your phone, unencrypted, in the app's private storage, and are only sent to the service they belong to.
+Tap **Check keys** to test them.
 
-## How friends work
+## Coming from version 2
 
-- **Requests.** Up to two people a day send you a request, rolled when you first open the app that day. The first time, at least one always arrives. Accept or ignore them in the **Requests** tab. You can have 10 friends.
-- **They aren't editable.** Nobody can change a friend's name, picture, bio or personality. You can gift them store items.
-- **Strangers first.** A new friend knows nothing about you, and the app never tells them your display name or bio. In group chats they see your username. They get closer over days of chatting.
-- **They sleep.** If someone is asleep in their time zone, your message waits until they wake up. Their profile shows their local time.
-- **Groups.** With two or more friends, tap the round button on Home to make a group. Now and then a friend adds you to one.
+Install version 3 over version 2 and your chats move over when it first opens. If you have to uninstall first, export a backup before you do. Backups from versions 1 and 2 still import.
 
 ## Good to know
 
-- **Friends texting first.** Android stops background timers, so friends can't write while the app is closed. Nook schedules one notification for whoever is due next, and the message is written when you open the app.
-- **Privacy.** Your messages, the photos you upload to a chat and the friend's notes about you go to Google so Gemini can reply. Check [Google's terms](https://ai.google.dev/gemini-api/terms) for how free-tier data is used.
-- **Rate limits.** Free Gemini keys have limits. When the chosen model is busy, Nook tries Flash-Lite. You can turn that off in **API Keys**. New requests, group chats, memories and the friends' own stories use a few extra calls.
-- **Updating.** Builds share a signing key kept in GitHub's cache, so a new APK normally installs over the old one. GitHub deletes caches that go unused for 7 days. If Android then says the app conflicts with an existing one, export a backup, uninstall, install the new APK and import the backup.
-- **Backups.** Go to **You > Data & Backup**. On Android the file is saved to `Documents/Nook`, and the share sheet lets you send it elsewhere. The file isn't encrypted, and it includes chats and hidden memories. Version 1 backups still import.
+- **Backups.** Nook saves everything to `Documents/Nook/nook-backup.json` a few seconds after something changes, and when you leave the app. The file survives an uninstall. A reinstalled app isn't allowed to open it by itself, so Android asks you to pick it once.
+- **The backup isn't encrypted.** It holds your chats, the friends' memories and, by default, your API keys. Turn the keys off in **Data & Backup** if other apps on your phone can read your files.
+- **Friends text while the app is closed.** Android decides exactly when background work runs, so messages can be late. Battery savers can delay them a lot. If you get none, set Nook's battery use to **Unrestricted** in Android's settings.
+- **Privacy.** Your messages, the pictures you send to a chat and the friends' notes about you go to Google so Gemini can answer. Check [Google's terms](https://ai.google.dev/gemini-api/terms) for how free keys are treated.
+- **Rate limits.** Free Gemini keys have limits. When the chosen model is busy, Nook tries Flash-Lite. You can turn that off in **API Keys**.
+- **The songs, activities and voice notes are made up.** Nothing connects to Spotify or a microphone.
 
-## Files
+## Credits
 
-```
-.github/workflows/build.yml   Builds the APK
-.gitignore
-README.md
-capacitor.config.json         App name, ID and dark background
-package.json
-package-lock.json
-scripts/setup-android.mjs     Adds permissions, icon and dark splash
-www/index.html                The whole app
-```
+Emoji are [Twemoji](https://github.com/jdecked/twemoji) 17.0.3, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). GIFs and stickers are powered by KLIPY. Photos come from Pexels and Unsplash, with a credit on each profile. The fonts' licenses are in the app's files.
 
-The `android/` folder is created fresh during each build, so it isn't in the repository.
-
-## Making changes
-
-Everything is in `www/index.html`. Open it in a desktop browser to try it out.
-
-To show the "What's new" popup again after an update, raise `APP_VERSION`, add a matching entry to `CHANGELOG`, and set the same version in `package.json`.
-
-To build locally you need Node.js 24, Java 21 and the Android SDK:
-
-```bash
-npm install
-npx cap add android
-node scripts/setup-android.mjs
-npx cap sync android
-cd android && ./gradlew assembleDebug
-```
+Developers: see [CLAUDE.md](CLAUDE.md) for how the code is laid out.

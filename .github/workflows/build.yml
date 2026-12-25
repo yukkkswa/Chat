@@ -15,42 +15,71 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out the code
         uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
 
       - name: Set up Java 21
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
 
       # GitHub's Ubuntu runners ship with the Android SDK. Accepting the licences
-      # lets Gradle download the exact platform and build tools Capacitor needs.
+      # lets Gradle download the exact platform and build tools the app needs.
       - name: Set up the Android SDK
         run: |
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           (yes || true) | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platform-tools"
+          "$SDKMANAGER" "platform-tools" "platforms;android-37.1"
 
-      # Every build must be signed with the same debug key, otherwise Android
-      # refuses to install a new APK over the old one.
-      - name: Restore the debug signing key
+      # Android only installs an update when it is signed with the same key as the
+      # app that is already there. The key lives in four repository secrets, made
+      # once with the Generate Keystore workflow.
+      - name: Load your signing key
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          MISSING=""
+          for NAME in ANDROID_KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!NAME}" ] || MISSING="$MISSING $NAME"
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::warning title=No permanent signing key yet::Missing secrets:$MISSING. This build uses the temporary key from the cache, which GitHub can delete after 7 days without a build. Run the Generate Keystore workflow once, see README.md."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          KEYSTORE="$RUNNER_TEMP/nook.jks"
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE" 2>/dev/null; then
+            echo "::error title=Signing key::ANDROID_KEYSTORE_BASE64 isn't valid. Copy the whole text file again."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$KEYSTORE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error title=Signing key::The keystore doesn't open. Check KEYSTORE_PASSWORD and KEY_ALIAS."
+            exit 1
+          fi
+          echo "NOOK_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      # Fallback until the secrets exist: reuse one debug key from the cache.
+      - name: Restore the temporary signing key
         id: debug-key
+        if: steps.signing.outputs.ready != 'true'
         uses: actions/cache@v6
         with:
           path: ~/.android/debug.keystore
           key: nook-debug-keystore-v1
 
-      - name: Create the debug signing key
-        if: steps.debug-key.outputs.cache-hit != 'true'
+      - name: Create the temporary signing key
+        if: steps.signing.outputs.ready != 'true' && steps.debug-key.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.android
           rm -f ~/.android/debug.keystore
@@ -59,30 +88,38 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10950 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Make sure the Android platform exists
-        run: npx cap add android || true
-
-      - name: Apply permissions, icon and dark splash
-        run: node scripts/setup-android.mjs
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
-
-      - name: Sync web files and plugins
-        run: npx cap sync android
-
-      - name: Build the debug APK
-        working-directory: android
+      - name: Run the tests
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build the APK
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Show which key signed it
+        run: |
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -i "SHA-256" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the APK
         uses: actions/upload-artifact@v7
         with:
           name: app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      # Only when a test failed, to see why.
+      - name: Upload the test report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report
+          path: app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
+          retention-days: 3

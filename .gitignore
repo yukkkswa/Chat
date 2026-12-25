@@ -1,5 +1,10 @@
-node_modules/
-android/
+.gradle/
+.kotlin/
+build/
+local.properties
 *.apk
+*.jks
+*.keystore
 *.log
+.idea/
 .DS_Store

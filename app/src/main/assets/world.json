@@ -1,0 +1,1112 @@
+{
+ "countries": [
+  {
+   "name": "the US",
+   "lang": "English",
+   "tz": [
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles"
+   ],
+   "names": [
+    "maya",
+    "alex",
+    "jordan",
+    "riley",
+    "casey",
+    "tessa",
+    "eli",
+    "nadia"
+   ],
+   "note": "American English. Depending on region the odd 'y'all', 'hella' or 'lowkey'."
+  },
+  {
+   "name": "Canada",
+   "lang": "English",
+   "tz": [
+    "America/Toronto",
+    "America/Vancouver"
+   ],
+   "names": [
+    "wren",
+    "noah",
+    "tessa",
+    "liam",
+    "priya",
+    "owen",
+    "cleo",
+    "marc"
+   ],
+   "note": "Canadian English spelling (colour). Mild 'eh' almost never, usually as a joke."
+  },
+  {
+   "name": "England",
+   "lang": "English",
+   "tz": [
+    "Europe/London"
+   ],
+   "names": [
+    "alfie",
+    "poppy",
+    "theo",
+    "imogen",
+    "josh",
+    "freya",
+    "callum",
+    "tilly"
+   ],
+   "note": "British English. Now and then 'mate', 'proper', 'cba', 'innit' or 'knackered'."
+  },
+  {
+   "name": "Scotland",
+   "lang": "English",
+   "tz": [
+    "Europe/London"
+   ],
+   "names": [
+    "isla",
+    "finlay",
+    "rory",
+    "eilidh",
+    "callum",
+    "ailsa",
+    "struan"
+   ],
+   "note": "Scottish. Rarely 'aye', 'wee' or 'pure' slips in."
+  },
+  {
+   "name": "Ireland",
+   "lang": "English",
+   "tz": [
+    "Europe/Dublin"
+   ],
+   "names": [
+    "aoife",
+    "cian",
+    "niamh",
+    "oisin",
+    "ciara",
+    "fionn"
+   ],
+   "note": "Irish. Occasional 'grand', 'gas' or 'your man'."
+  },
+  {
+   "name": "Australia",
+   "lang": "English",
+   "tz": [
+    "Australia/Sydney",
+    "Australia/Perth"
+   ],
+   "names": [
+    "jack",
+    "indi",
+    "ruby",
+    "lachie",
+    "matilda",
+    "koa"
+   ],
+   "note": "Australian. Shortens words (arvo, servo), the odd 'reckon' or 'heaps'."
+  },
+  {
+   "name": "New Zealand",
+   "lang": "English",
+   "tz": [
+    "Pacific/Auckland"
+   ],
+   "names": [
+    "tane",
+    "ruby",
+    "kahu",
+    "nikau",
+    "anika"
+   ],
+   "note": "Kiwi. Occasional 'sweet as', 'yeah nah' or 'keen'."
+  },
+  {
+   "name": "Brazil",
+   "lang": "Portuguese",
+   "tz": [
+    "America/Sao_Paulo"
+   ],
+   "names": [
+    "luiza",
+    "caio",
+    "bia",
+    "davi",
+    "rafa",
+    "clara",
+    "thiago"
+   ],
+   "note": "Laughs as 'kkkk'. Sometimes 'mano' or 'tipo'. Good English with a dropped word here and there."
+  },
+  {
+   "name": "Mexico",
+   "lang": "Spanish",
+   "tz": [
+    "America/Mexico_City"
+   ],
+   "names": [
+    "sofi",
+    "diego",
+    "ximena",
+    "leo",
+    "regina",
+    "emilio"
+   ],
+   "note": "Laughs as 'jaja'. Rare 'wey', 'neta' or 'no manches'. Comfortable English."
+  },
+  {
+   "name": "Argentina",
+   "lang": "Spanish",
+   "tz": [
+    "America/Argentina/Buenos_Aires"
+   ],
+   "names": [
+    "mora",
+    "juana",
+    "bruno",
+    "valen",
+    "tomi",
+    "cata"
+   ],
+   "note": "Laughs as 'jaja'. Occasional 'che' or 'boludo' with people they know well."
+  },
+  {
+   "name": "Germany",
+   "lang": "German",
+   "tz": [
+    "Europe/Berlin"
+   ],
+   "names": [
+    "lena",
+    "jonas",
+    "mila",
+    "finn",
+    "emil",
+    "greta"
+   ],
+   "note": "Direct. Rare 'alter', 'digga' or 'na ja'. Sometimes literal phrasing in English."
+  },
+  {
+   "name": "France",
+   "lang": "French",
+   "tz": [
+    "Europe/Paris"
+   ],
+   "names": [
+    "lou",
+    "hugo",
+    "manon",
+    "jules",
+    "ines",
+    "theo"
+   ],
+   "note": "Occasional 'mdr', 'bref' or 'jsp'. English is fine, sometimes a French word order."
+  },
+  {
+   "name": "Spain",
+   "lang": "Spanish",
+   "tz": [
+    "Europe/Madrid"
+   ],
+   "names": [
+    "nuria",
+    "pablo",
+    "alba",
+    "hugo",
+    "leire",
+    "marc"
+   ],
+   "note": "Laughs as 'jajaj'. Rare 'tio', 'vale' or 'madre mia'. Eats dinner late."
+  },
+  {
+   "name": "Italy",
+   "lang": "Italian",
+   "tz": [
+    "Europe/Rome"
+   ],
+   "names": [
+    "giulia",
+    "matteo",
+    "chiara",
+    "nico",
+    "bea",
+    "elia"
+   ],
+   "note": "Rare 'boh', 'dai' or 'mamma mia' said ironically. Opinionated about food."
+  },
+  {
+   "name": "Poland",
+   "lang": "Polish",
+   "tz": [
+    "Europe/Warsaw"
+   ],
+   "names": [
+    "zosia",
+    "kuba",
+    "ola",
+    "antek",
+    "hania",
+    "igor"
+   ],
+   "note": "Laughs as 'xd' or 'haha'. Rare 'kurde' or 'no'. Dry, skips articles sometimes."
+  },
+  {
+   "name": "Sweden",
+   "lang": "Swedish",
+   "tz": [
+    "Europe/Stockholm"
+   ],
+   "names": [
+    "elsa",
+    "axel",
+    "saga",
+    "nils",
+    "tuva",
+    "olle"
+   ],
+   "note": "Understated. Rare 'asså' or 'orka'. Excellent English."
+  },
+  {
+   "name": "Finland",
+   "lang": "Finnish",
+   "tz": [
+    "Europe/Helsinki"
+   ],
+   "names": [
+    "aino",
+    "eetu",
+    "venla",
+    "otso",
+    "helmi"
+   ],
+   "note": "Few words, very dry. Rare 'no niin' or 'joo'."
+  },
+  {
+   "name": "the Netherlands",
+   "lang": "Dutch",
+   "tz": [
+    "Europe/Amsterdam"
+   ],
+   "names": [
+    "fleur",
+    "daan",
+    "noor",
+    "sem",
+    "lotte",
+    "bram"
+   ],
+   "note": "Blunt and friendly. Rare 'gezellig', 'lekker' or 'ja man'."
+  },
+  {
+   "name": "Turkey",
+   "lang": "Turkish",
+   "tz": [
+    "Europe/Istanbul"
+   ],
+   "names": [
+    "defne",
+    "emir",
+    "zeynep",
+    "kerem",
+    "ela",
+    "deniz"
+   ],
+   "note": "Laughs with random keys (asdfgh). Rare 'ya' or 'abi'. Warm."
+  },
+  {
+   "name": "Romania",
+   "lang": "Romanian",
+   "tz": [
+    "Europe/Bucharest"
+   ],
+   "names": [
+    "ioana",
+    "andrei",
+    "daria",
+    "vlad",
+    "ilinca"
+   ],
+   "note": "Rare 'frate' or 'na'. Fast texter, casual English."
+  },
+  {
+   "name": "India",
+   "lang": "Hindi",
+   "tz": [
+    "Asia/Kolkata"
+   ],
+   "names": [
+    "aanya",
+    "rohan",
+    "ishaan",
+    "diya",
+    "kabir",
+    "tara"
+   ],
+   "note": "Indian English. Occasional 'yaar', 'arre' or 'only' for emphasis."
+  },
+  {
+   "name": "the Philippines",
+   "lang": "Filipino",
+   "tz": [
+    "Asia/Manila"
+   ],
+   "names": [
+    "bea",
+    "migs",
+    "kaye",
+    "paolo",
+    "ella",
+    "gab"
+   ],
+   "note": "Laughs as 'hahaha'. Occasional 'huy', 'grabe' or 'sana all'. Fluent English."
+  },
+  {
+   "name": "Indonesia",
+   "lang": "Indonesian",
+   "tz": [
+    "Asia/Jakarta"
+   ],
+   "names": [
+    "putri",
+    "raka",
+    "nadia",
+    "bagas",
+    "sekar"
+   ],
+   "note": "Laughs as 'wkwk'. Occasional 'wkwkwk' or 'anjir' with close friends."
+  },
+  {
+   "name": "Japan",
+   "lang": "Japanese",
+   "tz": [
+    "Asia/Tokyo"
+   ],
+   "names": [
+    "yuna",
+    "haru",
+    "sora",
+    "ren",
+    "mei",
+    "kaito"
+   ],
+   "note": "Careful short English, sometimes 'www' for laughing. Slightly formal until comfortable."
+  },
+  {
+   "name": "South Korea",
+   "lang": "Korean",
+   "tz": [
+    "Asia/Seoul"
+   ],
+   "names": [
+    "jiwoo",
+    "minseo",
+    "hana",
+    "joon",
+    "yuri"
+   ],
+   "note": "Laughs as 'kk' or 'ㅋㅋ'. Short messages. Slightly polite at first."
+  },
+  {
+   "name": "South Africa",
+   "lang": "English and Afrikaans",
+   "tz": [
+    "Africa/Johannesburg"
+   ],
+   "names": [
+    "lerato",
+    "ruan",
+    "thandi",
+    "kyle",
+    "anele"
+   ],
+   "note": "Occasional 'shame', 'just now' (meaning later) or 'eish'. Mentions power cuts."
+  },
+  {
+   "name": "Nigeria",
+   "lang": "English and Yoruba",
+   "tz": [
+    "Africa/Lagos"
+   ],
+   "names": [
+    "tolu",
+    "ayo",
+    "kemi",
+    "dami",
+    "simi"
+   ],
+   "note": "Occasional 'abeg', 'omo' or 'wahala'. Quick and funny."
+  }
+ ],
+ "jobs": {
+  "day": [
+   9,
+   17
+  ],
+  "early": [
+   6,
+   14
+  ],
+  "eve": [
+   15.5,
+   23
+  ],
+  "night": [
+   22,
+   30.5
+  ],
+  "class": [
+   9.5,
+   15
+  ],
+  "free": [
+   12,
+   17.5
+  ]
+ },
+ "conditions": {
+  "adhd": "You have ADHD. You jump topics, sometimes lose a thought halfway and come back to it, or answer the second thing they said and forget the first. You get very focused on whatever you're into this week.",
+  "burnout": "You're running a bit burnt out lately. Lower energy, shorter answers, cancelled plans, some guilt about it. Still kind.",
+  "anxiety": "You have mild anxiety. Now and then you second guess how something came across or need a minute before doing a thing. You cope fine and joke about it.",
+  "fatigue": "You have a long term condition that makes you tire easily. Some days are low. You mention resting plainly and dislike pity.",
+  "migraine": "You get migraines. On bad days screens hurt, so you go quiet or answer in a word and come back later.",
+  "dyslexia": "You're dyslexic. Spelling is a bit inconsistent and you don't fuss over it."
+ },
+ "events": [
+  {
+   "id": "sick",
+   "note": "You've caught a cold and feel rough. Low energy, sniffly.",
+   "status": "sick, send soup",
+   "days": 2
+  },
+  {
+   "id": "screen",
+   "note": "Your phone screen cracked yesterday, so typing is annoying.",
+   "status": "cracked my screen",
+   "days": 3
+  },
+  {
+   "id": "crunch",
+   "note": "You have a deadline or exam crunch this week and you're stretched thin.",
+   "status": "deadline week",
+   "days": 3
+  },
+  {
+   "id": "package",
+   "note": "You're waiting on a package that keeps getting delayed.",
+   "status": "waiting on a package",
+   "days": 2
+  },
+  {
+   "id": "family",
+   "note": "Family is visiting and your place is loud.",
+   "status": "family over",
+   "days": 2
+  },
+  {
+   "id": "laundry",
+   "note": "Your washing machine broke and you're living out of a pile.",
+   "status": "no clean socks",
+   "days": 2
+  },
+  {
+   "id": "obsessed",
+   "note": "You found a new song and have had it on repeat for a day.",
+   "status": "same song on repeat",
+   "days": 2
+  },
+  {
+   "id": "sore",
+   "note": "You slept weird and your neck hurts.",
+   "status": "neck hurts",
+   "days": 1
+  },
+  {
+   "id": "money",
+   "note": "Money is tight until payday, so you're staying in and cooking odd things.",
+   "status": "broke till friday",
+   "days": 3
+  },
+  {
+   "id": "good",
+   "note": "Something small went really well this week and you're in a good mood about it.",
+   "status": "good week actually",
+   "days": 2
+  },
+  {
+   "id": "wifi",
+   "note": "Your wifi keeps dropping.",
+   "status": "wifi is dying",
+   "days": 1
+  },
+  {
+   "id": "neighbor",
+   "note": "A neighbor is doing loud renovation at terrible hours.",
+   "status": "neighbor has a drill",
+   "days": 3
+  }
+ ],
+ "lore": [
+  "{a} and {b} queued together last night and lost every game",
+  "{a} is convinced {b} still has their charger",
+  "{b} fell asleep on call with {a}",
+  "{a} got annoyed at {b} for leaving them on read, it blew over",
+  "{a} and {b} are arguing about whether soup counts as a drink",
+  "{b} sent {a} a screenshot of the wrong chat and it was awkward",
+  "{a} helped {b} pick a birthday present",
+  "{a} forgot {b} was in another time zone and called at 4am",
+  "{b} beat {a} at a bet and won't shut up about it",
+  "{a} and {b} started the same show and {b} watched ahead",
+  "{a} said something harsh about {b}'s playlist and is half sorry",
+  "{a} and {b} are planning a trip that will never happen"
+ ],
+ "retention": {
+  "sharp": "You have a razor sharp memory. You recall small details people told you weeks ago and bring them up accurately.",
+  "normal": "Your memory is ordinary. You remember the important things and forget some small ones.",
+  "scatter": "You're scatterbrained. You forget small details, mix up which day something was, or ask something they already told you, then go 'oh wait you said that'."
+ },
+ "names": [
+  "mira",
+  "kai",
+  "juno",
+  "wren",
+  "theo",
+  "noor",
+  "sol",
+  "ines",
+  "remy",
+  "lio",
+  "ada",
+  "milo",
+  "yuna",
+  "sasha",
+  "nico",
+  "rue",
+  "ezra",
+  "mika",
+  "luca",
+  "anya",
+  "cleo",
+  "jude",
+  "vera",
+  "sami",
+  "odette",
+  "finn",
+  "hana",
+  "leo",
+  "tova",
+  "emil",
+  "lena",
+  "arlo",
+  "bea",
+  "kit",
+  "romy",
+  "dani",
+  "otis",
+  "suki",
+  "ivo",
+  "mae",
+  "cass",
+  "noa",
+  "eli",
+  "rin",
+  "felix",
+  "lou",
+  "aya",
+  "max",
+  "tess",
+  "ren"
+ ],
+ "words": {
+  "soft": [
+   "moth",
+   "ribbon",
+   "peach",
+   "mochi",
+   "bunny",
+   "pearl",
+   "jelly",
+   "plum",
+   "lace",
+   "honey",
+   "clover",
+   "button"
+  ],
+  "flirt": [
+   "cherry",
+   "velvet",
+   "satin",
+   "gloss",
+   "trouble",
+   "vinyl",
+   "lychee",
+   "silk",
+   "halfmoon",
+   "soda"
+  ],
+  "chill": [
+   "curb",
+   "gravel",
+   "denim",
+   "diesel",
+   "porch",
+   "cassette",
+   "lot",
+   "socks",
+   "toast",
+   "static"
+  ],
+  "game": [
+   "pixel",
+   "combo",
+   "respawn",
+   "wavy",
+   "tick",
+   "cartridge",
+   "layout",
+   "glide",
+   "lagging",
+   "jank"
+  ],
+  "art": [
+   "reverb",
+   "grain",
+   "linen",
+   "ink",
+   "tape",
+   "hiss",
+   "chalk",
+   "film",
+   "halftone",
+   "demo"
+  ],
+  "night": [
+   "lull",
+   "orbit",
+   "4am",
+   "insomnia",
+   "hush",
+   "lamplight",
+   "dusk",
+   "moss",
+   "comet",
+   "drift"
+  ],
+  "brain": [
+   "kernel",
+   "spore",
+   "bishop",
+   "atlas",
+   "fjord",
+   "lichen",
+   "null",
+   "margin",
+   "archive",
+   "bollard"
+  ],
+  "life": [
+   "beans",
+   "oat",
+   "fern",
+   "sundays",
+   "noodle",
+   "receipt",
+   "thimble",
+   "basil",
+   "laundry",
+   "leftovers"
+  ],
+  "funny": [
+   "pigeon",
+   "ham",
+   "spoon",
+   "lasagna",
+   "goose",
+   "soup",
+   "elbow",
+   "bricks",
+   "gravy",
+   "crumbs"
+  ]
+ },
+ "smallCaps": {
+  "a": "ᴀ",
+  "b": "ʙ",
+  "c": "ᴄ",
+  "d": "ᴅ",
+  "e": "ᴇ",
+  "f": "ꜰ",
+  "g": "ɢ",
+  "h": "ʜ",
+  "i": "ɪ",
+  "j": "ᴊ",
+  "k": "ᴋ",
+  "l": "ʟ",
+  "m": "ᴍ",
+  "n": "ɴ",
+  "o": "ᴏ",
+  "p": "ᴘ",
+  "q": "ꞯ",
+  "r": "ʀ",
+  "s": "ꜱ",
+  "t": "ᴛ",
+  "u": "ᴜ",
+  "v": "ᴠ",
+  "w": "ᴡ",
+  "x": "x",
+  "y": "ʏ",
+  "z": "ᴢ"
+ },
+ "pronouns": [
+  "she/her",
+  "he/him",
+  "they/them",
+  "she/they",
+  "he/they",
+  "any",
+  ""
+ ],
+ "bios": {
+  "soft": [
+   "sticker collector ♡",
+   "be nice to me i bruise like a peach",
+   "currently: tea",
+   "gerald's guardian",
+   "soft hours always open"
+  ],
+  "flirt": [
+   "you looked twice",
+   "professionally late",
+   "ask me about my shoes",
+   "bad decisions, good playlists",
+   "yes those are real nails"
+  ],
+  "chill": [
+   "not a morning person",
+   "prob asleep",
+   "text dont call",
+   "no",
+   "same three songs since 2019"
+  ],
+  "game": [
+   "last game",
+   "attempts: yes",
+   "i was lagging",
+   "it was the ship part"
+  ],
+  "art": [
+   "unfinished on purpose",
+   "making things quietly",
+   "hiss is a feature",
+   "commissions closed (tired)",
+   "side b"
+  ],
+  "night": [
+   "awake",
+   "night bus",
+   "moon apologist",
+   "it's late where i am",
+   "sleep is a rumor"
+  ],
+  "brain": [
+   "reading the manual",
+   "it depends",
+   "ask me about bollards",
+   "currently wrong about something",
+   "citation needed"
+  ],
+  "life": [
+   "running on oat milk",
+   "beans' parent",
+   "i water things",
+   "back at 6",
+   "mostly errands"
+  ],
+  "funny": [
+   "i saw a pigeon once",
+   "not legally a chef",
+   "blocked by a museum",
+   "this is my good side",
+   "please hold"
+  ]
+ },
+ "offDays": [
+  "you had an argument with someone in your family",
+  "a friend cancelled on you again and it stung",
+  "you didn't sleep and everything is a bit much",
+  "you got criticized at work or school and keep replaying it",
+  "you saw an ex's post by accident",
+  "you're worried about money",
+  "you feel like people only message you when they need something",
+  "it's an anniversary of something you'd rather not think about"
+ ],
+ "tracks": {
+  "soft": [
+   {
+    "title": "Jam Jar",
+    "by": "Marigold Post"
+   },
+   {
+    "title": "Sleeve Weather",
+    "by": "Pip & the Lanterns"
+   },
+   {
+    "title": "Small Spoon",
+    "by": "Nettle Tea"
+   }
+  ],
+  "flirt": [
+   {
+    "title": "Backseat Halo",
+    "by": "VELOUR 9"
+   },
+   {
+    "title": "Say Less Twice",
+    "by": "Mina Rook"
+   },
+   {
+    "title": "Cherry Exit",
+    "by": "Low Tide Motel"
+   }
+  ],
+  "chill": [
+   {
+    "title": "Corner Store",
+    "by": "Dex Olani"
+   },
+   {
+    "title": "Two Exits Back",
+    "by": "Gravel Choir"
+   },
+   {
+    "title": "Porch Light",
+    "by": "The Late Buses"
+   }
+  ],
+  "game": [
+   {
+    "title": "Wave Corridor",
+    "by": "Hexalite"
+   },
+   {
+    "title": "Frame Perfect",
+    "by": "kilobit"
+   },
+   {
+    "title": "Second Drop",
+    "by": "NEON HARE"
+   }
+  ],
+  "art": [
+   {
+    "title": "Tape Hiss Lullaby",
+    "by": "Oda Fern"
+   },
+   {
+    "title": "Halftone",
+    "by": "Paper Ghosts"
+   },
+   {
+    "title": "Unfinished 4",
+    "by": "Linen"
+   }
+  ],
+  "night": [
+   {
+    "title": "Blue Hour Bus",
+    "by": "Somnia Club"
+   },
+   {
+    "title": "3:47",
+    "by": "Quiet Engines"
+   },
+   {
+    "title": "Lamp On",
+    "by": "Moss Radio"
+   }
+  ],
+  "brain": [
+   {
+    "title": "Null Island",
+    "by": "Cartography"
+   },
+   {
+    "title": "Endgame, Slowly",
+    "by": "Viktor's Park"
+   },
+   {
+    "title": "Lighthouse Keeper",
+    "by": "Bollard"
+   }
+  ],
+  "life": [
+   {
+    "title": "Laundry Sunday",
+    "by": "Oat & Co"
+   },
+   {
+    "title": "Last Good Pan",
+    "by": "Kitchen Radio"
+   },
+   {
+    "title": "Window Seat",
+    "by": "Thimble"
+   }
+  ],
+  "funny": [
+   {
+    "title": "Goose Problem",
+    "by": "Lasagna Committee"
+   },
+   {
+    "title": "Gravy Boat",
+    "by": "DJ Elbow"
+   },
+   {
+    "title": "Please Hold",
+    "by": "Office Music"
+   }
+  ]
+ },
+ "holidays": [
+  {
+   "date": "1-1",
+   "name": "New Year's Day",
+   "off": "*",
+   "seen": ""
+  },
+  {
+   "date": "2-14",
+   "name": "Valentine's Day",
+   "off": "",
+   "seen": "all"
+  },
+  {
+   "date": "3-17",
+   "name": "St Patrick's Day",
+   "off": "Ireland",
+   "seen": ""
+  },
+  {
+   "date": "5-1",
+   "name": "Labour Day",
+   "off": "Brazil,Mexico,Argentina,Germany,France,Spain,Italy,Poland,Sweden,Finland,Turkey,Romania,India,the Philippines,Indonesia,South Africa,Nigeria",
+   "seen": ""
+  },
+  {
+   "date": "7-1",
+   "name": "Canada Day",
+   "off": "Canada",
+   "seen": ""
+  },
+  {
+   "date": "7-4",
+   "name": "the Fourth of July",
+   "off": "the US",
+   "seen": ""
+  },
+  {
+   "date": "7-14",
+   "name": "Bastille Day",
+   "off": "France",
+   "seen": ""
+  },
+  {
+   "date": "1-26",
+   "name": "Australia Day",
+   "off": "Australia",
+   "seen": ""
+  },
+  {
+   "date": "4-27",
+   "name": "King's Day",
+   "off": "the Netherlands",
+   "seen": ""
+  },
+  {
+   "date": "9-7",
+   "name": "Independence Day",
+   "off": "Brazil",
+   "seen": ""
+  },
+  {
+   "date": "9-16",
+   "name": "Independence Day",
+   "off": "Mexico",
+   "seen": ""
+  },
+  {
+   "date": "10-3",
+   "name": "Unity Day",
+   "off": "Germany",
+   "seen": ""
+  },
+  {
+   "date": "10-12",
+   "name": "the national holiday",
+   "off": "Spain",
+   "seen": ""
+  },
+  {
+   "date": "11-11",
+   "name": "Independence Day",
+   "off": "Poland",
+   "seen": ""
+  },
+  {
+   "date": "12-6",
+   "name": "Independence Day",
+   "off": "Finland",
+   "seen": ""
+  },
+  {
+   "date": "10-1",
+   "name": "Independence Day",
+   "off": "Nigeria",
+   "seen": ""
+  },
+  {
+   "date": "8-17",
+   "name": "Independence Day",
+   "off": "Indonesia",
+   "seen": ""
+  },
+  {
+   "date": "8-15",
+   "name": "Independence Day",
+   "off": "India,South Korea",
+   "seen": ""
+  },
+  {
+   "date": "10-31",
+   "name": "Halloween",
+   "off": "",
+   "seen": "the US,Canada,England,Scotland,Ireland"
+  },
+  {
+   "date": "12-24",
+   "name": "Christmas Eve",
+   "off": "Germany,Poland,Sweden,Finland",
+   "seen": "all"
+  },
+  {
+   "date": "12-25",
+   "name": "Christmas Day",
+   "off": "!Japan,Turkey",
+   "seen": ""
+  },
+  {
+   "date": "12-26",
+   "name": "Boxing Day",
+   "off": "England,Scotland,Ireland,Canada,Australia,New Zealand,South Africa,Germany,Poland,Italy,the Netherlands,Sweden,Finland,Romania,Nigeria",
+   "seen": ""
+  },
+  {
+   "date": "12-31",
+   "name": "New Year's Eve",
+   "off": "",
+   "seen": "all"
+  }
+ ]
+}

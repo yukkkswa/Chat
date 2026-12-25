@@ -1,0 +1,217 @@
+package app.nookdm.chat
+
+import android.app.Application
+import android.content.Context
+import android.os.Build
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import app.nookdm.chat.audio.SoundPlayer
+import app.nookdm.chat.backup.BackupStore
+import app.nookdm.chat.backup.WebImport
+import app.nookdm.chat.data.Backup
+import app.nookdm.chat.data.MediaFiles
+import app.nookdm.chat.data.NookDatabase
+import app.nookdm.chat.data.Person
+import app.nookdm.chat.data.PrefsStore
+import app.nookdm.chat.data.Repo
+import app.nookdm.chat.engine.ChatEngine
+import app.nookdm.chat.engine.Emoji
+import app.nookdm.chat.engine.Signals
+import app.nookdm.chat.engine.Social
+import app.nookdm.chat.engine.World
+import app.nookdm.chat.net.Gemini
+import app.nookdm.chat.net.Hosts
+import app.nookdm.chat.net.Http
+import app.nookdm.chat.net.Klipy
+import app.nookdm.chat.net.Photos
+import app.nookdm.chat.work.Background
+import app.nookdm.chat.work.Notifier
+import androidx.work.Configuration
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.svg.SvgDecoder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class NookApp : Application(), SingletonImageLoader.Factory, Configuration.Provider {
+    val graph: Graph by lazy { Graph(this) }
+    override val workManagerConfiguration = Configuration.Builder().build()
+
+    override fun onCreate() {
+        super.onCreate()
+        graph.start()
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
+        .components {
+            add(OkHttpNetworkFetcherFactory(callFactory = { graph.http.client }))
+            if (Build.VERSION.SDK_INT >= 28) add(AnimatedImageDecoder.Factory()) else add(GifDecoder.Factory())
+            add(SvgDecoder.Factory())
+        }
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, .25).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(200L * 1024 * 1024).build() }
+        .build()
+}
+
+data class Banner(val chatId: String, val person: Person?, val title: String, val text: String)
+
+/** What the first launch found to bring back. */
+sealed interface Welcome {
+    data object Checking : Welcome
+    data object Done : Welcome
+    /** An empty app. [found] is a copy on this phone, when there is one Android lets the app see. */
+    data class Offer(val found: Backup?) : Welcome
+}
+
+/** Everything the app is made of, built once. */
+class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDatabase = NookDatabase.open(app), prefsFile: String = "nook") : Signals {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** One thread for everything friends do, so they never trip over each other. */
+    private val life = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+
+    init { World.load(app); Emoji.load(app) }
+
+    val files = MediaFiles(app)
+    val repo = Repo(db, PrefsStore(app, scope, prefsFile), scope)
+    val http = Http()
+    val gemini = Gemini(http, hosts, { repo.keys.value }, { repo.settings })
+    val klipy = Klipy(http, hosts, { repo.keys.value }, { repo.prefs.value.installId })
+    val photos = Photos(http, hosts) { repo.keys.value }
+    val sounds = SoundPlayer(app)
+    val notifier = Notifier(app)
+    val engine = ChatEngine(repo, gemini, files, this, life)
+    val social = Social(repo, gemini, photos, engine, this)
+    val backup = BackupStore(app, repo, files, scope)
+    val welcome = MutableStateFlow<Welcome>(Welcome.Checking)
+    val banners = MutableSharedFlow<Banner>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    override var openChat: String? = null
+        private set
+    @Volatile override var foreground = false
+        private set
+    private var onScreen: String? = null
+    private var ticker: Job? = null
+    private val turn = Mutex()
+
+    fun start() {
+        backup.start()
+        Background.start(app)
+        scope.launch { bringBack() }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) { cameBack() }
+            override fun onStop(owner: LifecycleOwner) { wentAway() }
+        })
+    }
+
+    private fun cameBack() {
+        foreground = true
+        openChat = onScreen
+        onScreen?.let { engine.read(it); notifier.clear(it) }
+        ticker?.cancel()
+        ticker = scope.launch { repo.awaitReady(); while (true) { if (welcome.value == Welcome.Done) work(false); delay(15_000) } }
+    }
+
+    private fun wentAway() {
+        foreground = false
+        openChat = null
+        ticker?.cancel()
+        scope.launch { backup.write(); scheduleNext() }
+    }
+
+    fun show(chatId: String?) {
+        onScreen = chatId
+        openChat = if (foreground) chatId else null
+        if (chatId != null) { engine.read(chatId); notifier.clear(chatId) }
+    }
+
+    /** Leaves [chatId], unless another chat has taken its place already. */
+    fun hide(chatId: String) { if (onScreen == chatId) show(null) }
+
+    // ---------- the first launch ----------
+    private suspend fun bringBack() {
+        repo.awaitReady()
+        val p = repo.prefs.value
+        val empty = repo.people.value.isEmpty() && repo.groups.value.isEmpty()
+        if (p.restoreChecked || !empty) { done(); return }
+        val old = WebImport(app, files).takeIf { it.possible }
+        val web = old?.let { runCatching { it.read() }.getOrNull() }
+        if (web != null) { backup.restore(web); old.forgetKeys(); done(); return }
+        welcome.value = Welcome.Offer(runCatching { backup.find()?.second }.getOrNull())
+    }
+
+    private suspend fun done() {
+        backup.open = true
+        if (!repo.prefs.value.restoreChecked) repo.editPrefs { it.copy(restoreChecked = true) }
+        welcome.value = Welcome.Done
+        if (foreground) scope.launch { work(false) }
+        backup.tidy()
+    }
+
+    suspend fun restore(b: Backup) { backup.restore(b); done() }
+    suspend fun startFresh() = done()
+
+    suspend fun eraseAll() {
+        for (c in repo.chats()) engine.stop(c.id)
+        repo.eraseAll(); files.clear(); notifier.clearAll()
+    }
+
+    // ---------- the world, open or closed ----------
+    private suspend fun work(wait: Boolean) = turn.withLock {
+        withContext(life.coroutineContext.minusKey(Job)) {
+            social.settleRequests()
+            social.dailyRoll()
+            social.settleRequests()
+            engine.sweep(wait)
+            social.rollLore()
+        }
+    }
+
+    /** Called by WorkManager. */
+    suspend fun live() {
+        repo.awaitReady()
+        if (!repo.prefs.value.restoreChecked) return
+        backup.open = true
+        work(true)
+        if (!foreground) backup.write()
+    }
+
+    fun scheduleNext(after: Boolean = false) = Background.wakeAt(app, social.nextDue(System.currentTimeMillis()), after)
+
+    // ---------- signals from the engine ----------
+    override fun sound(kind: String) {
+        val s = repo.settings
+        if (s.sounds && foreground) sounds.play(s.theme, kind)
+        if (s.vibration && foreground && kind == "react") sounds.buzz(8)
+    }
+
+    override fun alert(chatId: String, person: Person?, title: String, text: String, quiet: Boolean) {
+        val s = repo.settings
+        if (foreground) {
+            banners.tryEmit(Banner(chatId, person, title, text))
+            if (!quiet) { if (s.sounds) sounds.play(s.theme, "notif"); if (s.vibration) sounds.buzz(18) }
+        } else if (s.notifications && !quiet && notifier.allowed) {
+            val group = repo.group(chatId) != null
+            scope.launch { notifier.show(chatId, person, title, text, group); if (s.sounds) sounds.play(s.theme, "notif") }
+        }
+    }
+}
+
+val Context.graph: Graph get() = (applicationContext as NookApp).graph
