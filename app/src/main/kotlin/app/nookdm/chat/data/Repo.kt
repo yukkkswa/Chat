@@ -56,6 +56,9 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
     val lasts: StateFlow<Map<String, Message>> = _session.flatMapLatest { a -> if (a == null) flowOf(emptyList()) else db.messages().lasts(a) }.combine(_loaded) { l, _ -> l.associateBy { it.chatId } }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
     val owned: StateFlow<Set<String>> = _session.flatMapLatest { a -> if (a == null) flowOf(emptyList()) else db.store().watch(a) }.combine(_loaded) { l, _ -> l.mapTo(HashSet()) { it.item } }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
+    /** Oldest first. */
+    val stories: StateFlow<List<Story>> = _session.flatMapLatest { a -> if (a == null) flowOf(emptyList()) else db.stories().watch(a) }.combine(_loaded) { l, _ -> l }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
     init { scope.launch { start() } }
 
     private suspend fun start() {
@@ -109,6 +112,9 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
         else _links.value.mapNotNull { l -> if (l.a == p.id) friend(l.b) else if (l.b == p.id) friend(l.a) else null }
 
     suspend fun lore(): List<Lore> = db.vault().lore(account)
+    /** The stories that are still up. */
+    suspend fun liveStories(now: Long): List<Story> = db.stories().all(account).filter { now - it.ts < Story.LIFE }
+    suspend fun polls(since: Long): List<Message> = db.messages().polls(account, since)
     suspend fun findAll(q: String): List<Message> = db.messages().findAll(account, q)
 
     // ---------- accounts ----------
@@ -202,6 +208,15 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
 
     suspend fun deleteMessage(id: String) { db.messages().delete(id); changed() }
 
+    suspend fun addStory(s: Story) = lock.withLock { db.stories().put(s.copy(accountId = account)); changed() }
+    suspend fun editStory(id: String, change: (Story) -> Story) = lock.withLock {
+        val old = db.stories().get(id) ?: return@withLock
+        val new = change(old)
+        if (new != old) { db.stories().put(new); changed() }
+    }
+    suspend fun deleteStory(id: String) { db.stories().delete(id); changed() }
+    suspend fun dropStories(before: Long) { if (db.stories().dropOld(account, before) > 0) changed() }
+
     suspend fun remember(items: List<Memory>, keep: Int) {
         if (items.isEmpty()) return
         db.withTransaction { db.vault().add(items.map { it.copy(accountId = account) }); for ((p, k) in items.map { it.personId to it.kind }.distinct()) db.vault().trim(p, k, keep) }
@@ -231,7 +246,7 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
 
     suspend fun removePerson(id: String) {
         lock.withLock {
-            db.withTransaction { db.people().delete(id); db.people().unlink(id); db.messages().clear(id); db.vault().clear(id); db.vault().clearPlans(id); db.vault().clearLore(id) }
+            db.withTransaction { db.people().delete(id); db.people().unlink(id); db.messages().clear(id); db.vault().clear(id); db.vault().clearPlans(id); db.vault().clearLore(id); db.stories().clear(id) }
             _people.value = _people.value - id
             _links.value = _links.value.filterTo(HashSet()) { it.a != id && it.b != id }
         }
@@ -251,7 +266,7 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
                 val p = store.readPrefs(id)
                 if (id == GUEST && p == null && db.accounts().size(GUEST) == 0) return@mapNotNull null
                 AccountData(
-                    account = id, people = db.people().all(id), groups = db.groups().all(id), links = db.people().links(id), messages = db.messages().all(id), memories = db.vault().all(id), plans = db.vault().allPlans(id), lore = db.vault().lore(id), owned = db.store().all(id).map { it.item },
+                    account = id, people = db.people().all(id), groups = db.groups().all(id), links = db.people().links(id), messages = db.messages().all(id), memories = db.vault().all(id), plans = db.vault().allPlans(id), lore = db.vault().lore(id), owned = db.store().all(id).map { it.item }, stories = db.stories().all(id),
                     prefs = p ?: Prefs(), keys = if (withKeys && !shared && id != GUEST) store.readKeys(id) else null,
                 )
             },
@@ -277,13 +292,13 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
             for (raw in b.worlds) {
                 val id = target[raw.account] ?: continue
                 val taken = db.accounts().idsOutside(id).toHashSet()
-                val w = if (raw.people.any { it.id in taken } || raw.groups.any { it.id in taken } || raw.messages.any { it.id in taken }) raw.renamed() else raw
+                val w = if (raw.people.any { it.id in taken } || raw.groups.any { it.id in taken } || raw.messages.any { it.id in taken } || raw.stories.any { it.id in taken }) raw.renamed() else raw
                 db.withTransaction {
                     db.accounts().clear(id)
                     db.people().putAll(w.people.map { it.copy(accountId = id) }); db.groups().putAll(w.groups.map { it.copy(accountId = id) }); db.people().link(w.links.map { it.copy(accountId = id) })
                     w.messages.chunked(500).forEach { l -> db.messages().putAll(l.map { it.copy(accountId = id) }) }
                     db.vault().add(w.memories.map { it.copy(id = 0, accountId = id) }); db.vault().addPlans(w.plans.map { it.copy(id = 0, accountId = id) }); db.vault().addLore(w.lore.map { it.copy(id = 0, accountId = id) })
-                    val now = System.currentTimeMillis(); db.store().add(w.owned.map { Owned(it, now, id) })
+                    val now = System.currentTimeMillis(); db.store().add(w.owned.map { Owned(it, now, id) }); db.stories().putAll(w.stories.map { it.copy(accountId = id) })
                 }
                 store.writePrefs(id, w.prefs)
                 db.accounts().get(id)?.let { a -> db.accounts().put(a.copy(name = w.prefs.me.name, username = w.prefs.me.username, avatar = w.prefs.me.avatar, hue = w.prefs.me.hue)) }

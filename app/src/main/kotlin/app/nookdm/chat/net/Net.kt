@@ -150,16 +150,8 @@ class Gemini(private val http: Http, private val hosts: Hosts, private val keys:
         catch (e: ApiError) { log(0, null, "${e.code}: ${e.message}"); throw if (e.code == "timeout") ApiError("timeout", "Gemini took too long to answer. Try again, or pick Flash-Lite in Settings.") else e }
         log(r.status, r.body, r.body.toString())
         if (!r.ok) {
-            val raw = r.body.at("error").toString()
-            if (r.status == 400 && think != null && raw.contains("think", true)) { noThink += m; return call(m, system, contents, json, max, limit) }
-            throw when {
-                Regex("API_KEY_INVALID|API key not valid|API key expired", RegexOption.IGNORE_CASE).containsMatchIn(raw) || r.status == 401 -> ApiError("badkey", "Your Gemini API key isn't valid.")
-                r.status == 403 -> ApiError("badkey", "This Gemini key isn't allowed to use that model.")
-                r.status == 404 -> ApiError("nomodel", "The model \"$m\" wasn't found. Pick another in Settings.")
-                r.status == 429 -> ApiError("limit", "Gemini's rate limit was reached. Wait a little, then retry.")
-                r.status >= 500 -> ApiError("busy", "Gemini is busy right now.")
-                else -> ApiError("bad", r.body.at("error").at("message").str().take(160).ifEmpty { "Gemini returned error ${r.status}." })
-            }
+            if (r.status == 400 && think != null && r.body.at("error").toString().contains("think", true)) { noThink += m; return call(m, system, contents, json, max, limit) }
+            throw refusal(r, m)
         }
         val c = r.body.at("candidates").at(0)
         val parts = c.at("content").at("parts").items()
@@ -182,6 +174,16 @@ class Gemini(private val http: Http, private val hosts: Hosts, private val keys:
         return r.body.at("models").items().filter { m -> m.at("supportedGenerationMethods").items().any { it.str() == "generateContent" } }.map { it.at("name").str().removePrefix("models/") }
             .filter { Regex("^(gemini|gemma)").containsMatchIn(it) && !Regex("image|tts|audio|live|robotics|computer|embedding").containsMatchIn(it) }
     }
+}
+
+/** Why Gemini said no, in words for the person. */
+fun refusal(r: HttpReply, m: String): ApiError = when {
+    Regex("API_KEY_INVALID|API key not valid|API key expired", RegexOption.IGNORE_CASE).containsMatchIn(r.body.at("error").toString()) || r.status == 401 -> ApiError("badkey", "Your Gemini API key isn't valid.")
+    r.status == 403 -> ApiError("badkey", "This Gemini key isn't allowed to use that model.")
+    r.status == 404 -> ApiError("nomodel", "The model \"$m\" wasn't found. Pick another in Settings.")
+    r.status == 429 -> ApiError("limit", "Gemini's rate limit was reached. Wait a little, then retry.")
+    r.status >= 500 -> ApiError("busy", "Gemini is busy right now.")
+    else -> ApiError("bad", r.body.at("error").at("message").str().take(160).ifEmpty { "Gemini returned error ${r.status}." })
 }
 
 private val THOUGHT_TAG = Regex("<(think|thinking|thought|thoughts|reasoning)>[\\s\\S]*?(</\\1>|$)", RegexOption.IGNORE_CASE)
@@ -236,33 +238,38 @@ data class Photo(val url: String, val credit: String, val report: String = "")
 class Photos(private val http: Http, private val hosts: Hosts, private val keys: () -> ApiKeys) {
     val ready: Boolean get() = keys().run { pexels.isNotBlank() || unsplash.isNotBlank() }
 
-    suspend fun search(query: String, page: Int = Random.nextInt(1, 4)): List<Photo> {
+    /** Pictures come cut to [w] by [h]. */
+    suspend fun search(query: String, page: Int = Random.nextInt(1, 4), w: Int = 256, h: Int = 256): List<Photo> {
         val k = keys()
-        return if (k.pexels.isNotBlank()) pexels(query, page) else if (k.unsplash.isNotBlank()) unsplash(query, page) else throw ApiError("nophoto", "Add a free Pexels or Unsplash key in Settings to use photos.")
+        return if (k.pexels.isNotBlank()) pexels(query, page, w, h) else if (k.unsplash.isNotBlank()) unsplash(query, page, w, h) else throw ApiError("nophoto", "Add a free Pexels or Unsplash key in Settings to use photos.")
     }
 
     /** Tries one key, whichever service searches normally use. */
-    suspend fun check(service: String) { if (service == "pexels") pexels("sky", 1) else unsplash("sky", 1) }
+    suspend fun check(service: String) { if (service == "pexels") pexels("sky", 1, 256, 256) else unsplash("sky", 1, 256, 256) }
 
-    private suspend fun pexels(query: String, page: Int): List<Photo> {
+    private suspend fun pexels(query: String, page: Int, w: Int, h: Int): List<Photo> {
         val url = "${hosts.pexels}/v1/search".toHttpUrl().newBuilder().addQueryParameter("query", query).addQueryParameter("per_page", "30").addQueryParameter("page", "$page").build()
         val r = http.send(Request.Builder().url(url).header("Authorization", headerSafe(keys().pexels)).build())
         if (!r.ok) throw ApiError("photo", if (r.status == 401) "Pexels didn't accept that key." else "Pexels couldn't load right now.")
-        return r.body.at("photos").items().map { Photo("${it.at("src").at("original").str()}?auto=compress&cs=tinysrgb&fit=crop&w=256&h=256", "Photo by ${it.at("photographer").str()} on Pexels") }.filter { okImage(it.url) }
+        return r.body.at("photos").items().map { Photo("${it.at("src").at("original").str()}?auto=compress&cs=tinysrgb&fit=crop&w=$w&h=$h", "Photo by ${it.at("photographer").str()} on Pexels") }.filter { okImage(it.url) }
     }
 
-    private suspend fun unsplash(query: String, page: Int): List<Photo> {
+    private suspend fun unsplash(query: String, page: Int, w: Int, h: Int): List<Photo> {
         val url = "${hosts.unsplash}/search/photos".toHttpUrl().newBuilder().addQueryParameter("query", query).addQueryParameter("per_page", "30").addQueryParameter("page", "$page").addQueryParameter("content_filter", "high").build()
         val r = http.send(Request.Builder().url(url).header("Authorization", "Client-ID ${headerSafe(keys().unsplash)}").build())
         if (!r.ok) throw ApiError("photo", if (r.status == 401) "Unsplash didn't accept that key." else "Unsplash couldn't load right now.")
-        return r.body.at("results").items().map { Photo("${it.at("urls").at("raw").str()}&w=256&h=256&fit=crop&q=80&fm=jpg", "Photo by ${it.at("user").at("name").str().ifEmpty { "unknown" }} on Unsplash", it.at("links").at("download_location").str()) }.filter { okImage(it.url) }
+        return r.body.at("results").items().map { Photo("${it.at("urls").at("raw").str()}&w=$w&h=$h&fit=crop&q=80&fm=jpg", "Photo by ${it.at("user").at("name").str().ifEmpty { "unknown" }} on Unsplash", it.at("links").at("download_location").str()) }.filter { okImage(it.url) }
     }
 
     suspend fun forPersona(p: Persona, used: Set<String>): Photo? {
         val list = search(p.pq.pick()).ifEmpty { search(p.pq.first(), 1) }
         val x = list.filter { it.url !in used }.randomOrNull() ?: list.firstOrNull() ?: return null
-        // Unsplash asks apps to report when a photo is actually used.
-        if (x.report.startsWith("${hosts.unsplash}/")) runCatching { http.send(Request.Builder().url(x.report).header("Authorization", "Client-ID ${headerSafe(keys().unsplash)}").build()) }
+        used(x)
         return x
+    }
+
+    /** Unsplash asks apps to report when a photo is actually used. */
+    suspend fun used(x: Photo) {
+        if (x.report.startsWith("${hosts.unsplash}/")) runCatching { http.send(Request.Builder().url(x.report).header("Authorization", "Client-ID ${headerSafe(keys().unsplash)}").build()) }
     }
 }

@@ -325,7 +325,7 @@ private fun About() {
     }
     Card { Item(Ic.info, "Nook app version", onClick = tap) { Txt("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", size = 13.5f, color = s.muted, lines = 1) }; Gap(); Item(Ic.spark, "What's New", onClick = { u.show(Sheet.WhatsNew) }) { Next() }; if (x.dev) { Gap(); PageRow("dev") } }
     Pad {
-        Txt("Friends are AI characters written by Gemini. What you send is shared with Google to write their replies. Voice notes are written too, so they have no sound.", size = 14f, color = s.muted)
+        Txt("Friends are AI characters written by Gemini. What you send is shared with Google to write their replies. Voice notes are words until you press play. Then Google turns them into speech, and the sound stays on this phone.", size = 14f, color = s.muted)
         Txt("Your account and chats live on this phone, not on a server. Link cards that friends send are made up. Nook isn't connected to Discord, Signal, Telegram, Spotify, YouTube, TikTok, SoundCloud, Reddit, Pinterest, Google or KLIPY.", size = 14f, color = s.muted)
         Txt("Emoji by [Twemoji](https://github.com/jdecked/twemoji), CC BY 4.0. GIFs and stickers by KLIPY. Font: Figtree, SIL Open Font License.", size = 14f, color = s.muted, rich = true)
     }

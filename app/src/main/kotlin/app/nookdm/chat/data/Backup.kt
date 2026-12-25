@@ -34,6 +34,7 @@ data class AccountData(
     val plans: List<Plan> = emptyList(),
     val lore: List<Lore> = emptyList(),
     val owned: List<String> = emptyList(),
+    val stories: List<Story> = emptyList(),
     val prefs: Prefs = Prefs(),
     /** Only when accounts don't share keys. */
     val keys: ApiKeys? = null,
@@ -43,11 +44,12 @@ data class AccountData(
     /** The same world with new ids, for when another account on this phone already uses them. */
     fun renamed(): AccountData {
         val names = HashMap<String, String>()
-        fun n(id: String) = if (id == ME || id == SYS || id.isEmpty()) id else names.getOrPut(id) { newId() }
+        fun n(id: String) = if (id == ME || id == SYS || id.isEmpty()) id else if (id.startsWith(Story.REF)) Story.REF + names.getOrPut(id.removePrefix(Story.REF)) { newId() } else names.getOrPut(id) { newId() }
         return copy(
             people = people.map { p -> p.copy(id = n(p.id), intro = if (people.any { it.id == p.intro }) n(p.intro) else p.intro, knows = p.knows.map(::n)) }, groups = groups.map { g -> g.copy(id = n(g.id), members = g.members.map(::n), by = n(g.by)) },
             links = links.map { l -> val a = n(l.a); val b = n(l.b); if (a < b) Link(a, b) else Link(b, a) },
-            messages = messages.map { m -> m.copy(id = n(m.id), chatId = n(m.chatId), sender = n(m.sender), reply = m.reply?.let { it.copy(id = n(it.id), sender = n(it.sender)) }, reactions = m.reactions.map { r -> r.copy(by = r.by.map(::n)) }) },
+            messages = messages.map { m -> m.copy(id = n(m.id), chatId = n(m.chatId), sender = n(m.sender), reply = m.reply?.let { it.copy(id = n(it.id), sender = n(it.sender)) }, reactions = m.reactions.map { r -> r.copy(by = r.by.map(::n)) }, media = m.media?.let { x -> x.copy(poll = x.poll?.let { v -> v.copy(options = v.options.map { o -> o.copy(by = o.by.map(::n)) }) }) }) },
+            stories = stories.map { s -> s.copy(id = n(s.id), author = n(s.author), views = s.views.map(::n), likes = s.likes.map { r -> r.copy(by = r.by.map(::n)) }) },
             memories = memories.map { it.copy(personId = n(it.personId)) }, plans = plans.map { it.copy(personId = n(it.personId)) }, lore = lore.map { it.copy(a = n(it.a), b = n(it.b)) },
         )
     }
@@ -72,7 +74,7 @@ data class Backup(
     val worthKeeping get() = accounts.isNotEmpty() || worlds.any { it.worthKeeping }
 
     /** Every stored photo the copy points at. */
-    fun photoUrls(): Set<String> = (worlds.flatMap { w -> w.people.flatMap { listOf(it.avatar, it.bannerUrl) } + listOf(w.prefs.me.avatar, w.prefs.me.bannerUrl) + w.messages.mapNotNull { it.media?.url } } + accounts.map { it.avatar }).filterTo(HashSet()) { it.startsWith(MediaFiles.SCHEME) }
+    fun photoUrls(): Set<String> = (worlds.flatMap { w -> w.people.flatMap { listOf(it.avatar, it.bannerUrl) } + listOf(w.prefs.me.avatar, w.prefs.me.bannerUrl) + w.messages.mapNotNull { it.media?.url } + w.stories.map { it.url } } + accounts.map { it.avatar }).filterTo(HashSet()) { it.startsWith(MediaFiles.SCHEME) }
 
     companion object {
         private class Damaged : IllegalArgumentException("That backup is damaged.")
@@ -132,12 +134,16 @@ private fun AccountData.checked(): AccountData {
                 x.type in Media.PICTURES -> image(x.url).let { u -> if (u.isEmpty()) null else x.copy(url = u, w = x.w.coerceIn(0, 8000), h = x.h.coerceIn(0, 8000)) }
                 x.type == Media.GIFT -> if (Catalog.find(x.kind, x.title) == null) null else x
                 x.type == Media.LINK -> x.copy(url = "", title = x.title.take(120), by = x.by.take(60), w = x.w.coerceIn(0, 36000))
+                x.type == Media.POLL -> x.poll?.options.orEmpty().filter { it.text.isNotBlank() }.take(12).let { l -> if (l.size < 2 || x.title.isBlank()) null else Media(Media.POLL, title = x.title.take(300), poll = Poll(l.map { it.copy(text = it.text.take(100), by = it.by.filter { w -> w == ME || w in friends }.distinct()) }, x.poll!!.many)) }
                 x.type == Media.VOICE || x.type == Media.MUSIC -> x.copy(url = "", w = x.w.coerceIn(1, 900))
                 else -> null
             }
             m.copy(text = m.text.take(4000), was = m.was.take(4000), arrives = m.arrives.coerceAtMost(now), ts = m.ts.coerceAtMost(now), media = media)
         },
         memories = memories.filter { it.personId in friends && (it.kind in VAULT || it.kind == SELF) }.map { it.copy(text = it.text.take(140)) }, plans = plans.filter { it.personId in friends }, lore = lore.filter { it.a in friends && it.b in friends }, owned = owned.filter { Catalog.byKey(it) != null }.distinct(),
+        stories = stories.filter { it.id.isNotBlank() && (it.author == ME || it.author in friends) && now - it.ts in 0 until Story.LIFE }.distinctBy { it.id }
+            .map { it.copy(kind = it.kind.takeIf { k -> k == Story.SONG || k == Story.PHOTO && image(it.url).isNotEmpty() } ?: Story.TEXT, text = it.text.take(300), by = it.by.take(100), credit = it.credit.take(120), url = image(it.url), hue = Math.floorMod(it.hue, 6), views = it.views.filter { v -> v in friends }.distinct()) }
+            .filter { it.kind == Story.PHOTO || it.text.isNotBlank() },
         prefs = prefs.copy(
             me = me.copy(name = me.name.take(40).ifBlank { "you" }, username = cleanUsername(me.username).ifEmpty { "you" }, bio = me.bio.take(300), custom = me.custom.take(80), avatar = image(me.avatar), bannerUrl = image(me.bannerUrl), hue = Math.floorMod(me.hue, 6), deco = known(Catalog.DECO, me.deco), banner = known(Catalog.BANNER, me.banner), plate = known(Catalog.PLATE, me.plate), theme = known(Catalog.THEME, me.theme), fx = known(Catalog.FX, me.fx), badges = badges(me.badges), status = me.status.takeIf { it in listOf("online", "idle", "dnd", "offline") } ?: "online"),
             settings = s.copy(theme = s.theme.takeIf { it in THEME_IDS } ?: "discord", scale = s.scale.coerceIn(80, 140), pingMin = s.pingMin.coerceIn(5, 1440), pingMax = s.pingMax.coerceIn(s.pingMin.coerceIn(5, 1440), 2880)),

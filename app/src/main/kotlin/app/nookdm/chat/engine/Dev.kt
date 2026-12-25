@@ -50,4 +50,4 @@ object Dev {
 }
 
 /** What Developer Mode can make a friend do right now. */
-enum class Force(val label: String) { TEXT("Text me first"), WRONG_CHAT("Wrong chat"), BATTERY("2% battery"), VOICE("Voice note"), SONG("Now playing card"), LINK("Link card"), EDIT("Typo and edit"), GOSSIP("Gossip about a mutual friend") }
+enum class Force(val label: String) { TEXT("Text me first"), WRONG_CHAT("Wrong chat"), BATTERY("2% battery"), VOICE("Voice note"), SONG("Now playing card"), LINK("Link card"), EDIT("Typo and edit"), GOSSIP("Gossip about a mutual friend"), POLL("Make a poll"), STORY("Post a story"), LOOK("New picture and bio") }

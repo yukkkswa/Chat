@@ -7,7 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -108,7 +107,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nookdm.chat.audio.Playback
+import app.nookdm.chat.audio.VoiceNotes
+import app.nookdm.chat.data.Story
+import app.nookdm.chat.engine.pollsIn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.nookdm.chat.data.Chat
 import app.nookdm.chat.data.Group
@@ -562,7 +569,7 @@ private fun Quote(r: app.nookdm.chat.data.Reply, mine: Boolean, fg: Color) {
     val s = skin; val u = ui; val x = snap; val signal = s.id == "signal"
     val tint = if (mine) Color.White else if (signal) s.link else lerp(hue(x.wearer(r.sender)?.hue ?: 1), Color.White, .35f)
     Row(Modifier.padding(top = 2.dp, bottom = 5.dp).clip(RoundedCornerShape(if (signal) 10.dp else 6.dp)).background(if (signal) Color.Black.copy(alpha = .22f) else tint.copy(alpha = .13f)).clickable(onClickLabel = "Go to that message") { u.jumpTo?.invoke(r.id) }.drawBehind { drawRect(tint, size = Size((if (signal) 4 else 3).dp.toPx(), size.height)) }.padding(start = if (signal) 13.dp else 10.dp, end = 11.dp, top = 4.dp, bottom = 5.dp)) {
-        Column { Txt(x.name(r.sender), size = 13f, color = tint, weight = FontWeight.SemiBold, lines = 1); Txt(r.text, size = 13.5f, color = fg.copy(alpha = .85f), lines = 2) }
+        Column { Txt(if (!r.id.startsWith(Story.REF)) x.name(r.sender) else if (r.sender == ME) "Your story" else "${x.name(r.sender)} • Story", size = 13f, color = tint, weight = FontWeight.SemiBold, lines = 1); Txt(r.text, size = 13.5f, color = fg.copy(alpha = .85f), lines = 2) }
     }
 }
 
@@ -586,7 +593,7 @@ private fun Body(m: Message, c: Chat, color: Color) {
     val med = m.media
     val fg = if (color == Color.Unspecified) skin.text else color
     if (med != null && !m.deleted) Box(Modifier.padding(vertical = if (skin.flat) 4.dp else 0.dp)) {
-        when (med.type) { Media.VOICE -> Voice(m, med, fg); Media.GIFT -> Gift(med, c, fg); Media.MUSIC -> Music(m, med, c, fg); Media.LINK -> LinkCard(m, med, fg); else -> Picture(med) }
+        when (med.type) { Media.VOICE -> Voice(m, med, fg); Media.GIFT -> Gift(med, c, fg); Media.MUSIC -> Music(m, med, c, fg); Media.LINK -> LinkCard(m, med, fg); Media.POLL -> PollCard(m, med, fg); else -> Picture(med) }
     }
     if (m.text.isNotEmpty() || m.deleted) MessageText(m, color)
 }
@@ -631,19 +638,28 @@ private fun Picture(med: Media) {
 
 private fun mmss(s: Int) = "%d:%02d".format(s / 60, s % 60)
 
-/** Voice notes are written, not recorded. Playing one only moves the waveform. */
+/** A voice note. Gemini reads it out the first time you press play, so until then its length and waveform are a guess. */
 @Composable
 private fun Voice(m: Message, med: Media, fg: Color) {
-    val s = skin; val seconds = med.w.coerceAtLeast(1); val scope = rememberCoroutineScope()
-    val at = remember { Animatable(0f) }
+    val s = skin; val u = ui; val voices = u.graph.voices
+    val now by remember(m.id) { voices.now.map { p -> p?.takeIf { it.id == m.id } }.distinctUntilChanged() }.collectAsState(voices.now.value?.takeIf { it.id == m.id })
+    val clip by remember(m.id) { voices.clips.map { it[m.id] }.distinctUntilChanged() }.collectAsState(voices.clips.value[m.id])
+    val speed by voices.speed.collectAsState()
+    val length = clip?.length ?: med.w.coerceAtLeast(1) * 1000
+    val at = now?.let { it.at / length.toFloat() }?.coerceIn(0f, 1f) ?: 0f; val playing = now?.phase == Playback.PLAYING; val loading = now?.phase == Playback.LOADING
     var open by rememberSaveable(m.id) { mutableStateOf(false) }
-    val bars = remember(m.id) { FloatArray(32) { .18f + (hash(m.id + it) * .82).toFloat() } }
+    val guess = remember(m.id) { FloatArray(VoiceNotes.BARS) { .18f + (hash(m.id + it) * .82).toFloat() } }; val bars = clip?.bars ?: guess
     val on = if (s.flat) s.link else if (!m.mine) s.link else fg
     Column(Modifier.widthIn(max = 262.dp).animateContentSize()) {
         Row((if (s.flat) Modifier.background(s.card, RoundedCornerShape(24.dp)).padding(8.dp) else Modifier.padding(top = 2.dp)), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(if (s.flat) s.accent else fg.copy(alpha = .17f)).clickable { scope.launch { if (at.isRunning) at.stop() else { if (at.value >= 1f) at.snapTo(0f); at.animateTo(1f, tween(((1 - at.value) * seconds * 1000).toInt(), easing = LinearEasing)); at.snapTo(0f) } } }, Alignment.Center) { Icon(if (at.isRunning) Ic.pause else Ic.play, if (at.isRunning) "Pause" else "Play voice message", Modifier.size(20.dp), if (s.flat) Color.White else fg) }
-            Canvas(Modifier.width(134.dp).height(30.dp)) { val step = size.width / bars.size; for ((i, b) in bars.withIndex()) drawLine(if ((i + .5f) / bars.size <= at.value) on else fg.copy(alpha = .36f), Offset(step * (i + .5f), size.height * (.5f - b / 2)), Offset(step * (i + .5f), size.height * (.5f + b / 2)), step * .5f, StrokeCap.Round) }
-            Txt(mmss(if (at.value > 0) (at.value * seconds).toInt() else seconds), Modifier.padding(end = 6.dp), 12.5f, fg.copy(alpha = .8f), lines = 1)
+            Box(Modifier.size(38.dp).clip(CircleShape).background(if (s.flat) s.accent else fg.copy(alpha = .17f)).clickable { u.graph.playVoice(m, u::say) }, Alignment.Center) {
+                val tone = if (s.flat) Color.White else fg
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Loading" }, tone, 2.dp) else Icon(if (playing) Ic.pause else Ic.play, if (playing) "Pause" else "Play voice message", Modifier.size(20.dp), tone)
+            }
+            Canvas(Modifier.width(134.dp).height(30.dp)) { val step = size.width / bars.size; for ((i, b) in bars.withIndex()) drawLine(if ((i + .5f) / bars.size <= at) on else fg.copy(alpha = .36f), Offset(step * (i + .5f), size.height * (.5f - b / 2)), Offset(step * (i + .5f), size.height * (.5f + b / 2)), step * .5f, StrokeCap.Round) }
+            // Signal and Telegram let you speed one up while it plays.
+            if (now != null && !loading && !s.flat) Txt(if (speed % 1f == 0f) "${speed.toInt()}x" else "${speed}x", Modifier.clip(CircleShape).background(fg.copy(alpha = .17f)).clickable(onClickLabel = "Change speed") { voices.faster() }.padding(horizontal = 8.dp, vertical = 4.dp), 12f, fg, FontWeight.SemiBold, 1)
+            else Txt(mmss((if (now != null) (at * length).toInt() else length) / 1000), Modifier.padding(end = 6.dp), 12.5f, fg.copy(alpha = .8f), lines = 1)
         }
         Txt(if (open) "Hide transcript" else "View transcript", Modifier.clickable { open = !open }.padding(top = 5.dp, bottom = 2.dp), 12.5f, if (s.flat) s.link else fg.copy(alpha = .8f), FontWeight.SemiBold)
         if (open) Txt(med.title, size = 14.5f, color = fg)
@@ -721,7 +737,7 @@ private fun Composer(c: Chat, vm: ChatModel, frost: Frost?) {
     Column(Modifier.fillMaxWidth().then(if (frost == null) Modifier.background(s.chat) else Modifier).then(if (vm.picker.isEmpty()) Modifier.navigationBarsPadding().imePadding() else Modifier.navigationBarsPadding())) {
         AnimatedVisibility(menu) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(9.dp)) {
-                for ((icon, label, go) in listOf(Triple(Ic.img, "Photo") { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Triple(Ic.link, "Image link") { u.show(Sheet.Link("Send a picture") { vm.attached = Media(Media.IMAGE, it) }) }, Triple(Ic.smile, "GIF or sticker") { focus.clearFocus(); vm.picker = "gifs" }))
+                for ((icon, label, go) in listOf(Triple(Ic.img, "Photo") { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Triple(Ic.link, "Image link") { u.show(Sheet.Link("Send a picture") { vm.attached = Media(Media.IMAGE, it) }) }, Triple(Ic.smile, "GIF or sticker") { focus.clearFocus(); vm.picker = "gifs" }) + if (pollsIn(s.id, c is Group)) listOf(Triple(Ic.poll, "Poll") { u.show(Sheet.NewPoll { vm.send(it); u.tick() }) }) else emptyList())
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(s.card).clickable { menu = false; go() }.padding(vertical = 13.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) { Icon(icon, null, Modifier.size(23.dp), if (s.flat) s.bright else s.link); Txt(label, size = 13f, color = s.soft, weight = FontWeight.Medium, lines = 1) }
             }
         }
@@ -761,5 +777,5 @@ private fun Composer(c: Chat, vm: ChatModel, frost: Frost?) {
         if (vm.picker.isNotEmpty()) Box(Modifier.background(if (frost != null) s.deep else s.chat)) { PickerPanel(vm.picker, { vm.picker = it }, Modifier.height(330.dp), { vm.insert(it); u.used(it) }) { item, sticker -> vm.picker = ""; vm.send(Media(if (sticker) Media.STICKER else Media.GIF, item.url, item.title, w = item.w, h = item.h)) } }
     }
     // Reply lines live deep inside the list, so they jump through this.
-    DisposableEffect(vm) { u.jumpTo = { vm.jump(it) }; onDispose { u.jumpTo = null } }
+    DisposableEffect(vm) { u.jumpTo = { if (it.startsWith(Story.REF)) u.storyRef(it) else vm.jump(it) }; onDispose { u.jumpTo = null } }
 }

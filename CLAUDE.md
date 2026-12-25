@@ -20,12 +20,12 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 | --- | --- |
 | `NookApp.kt` | `Graph`, the hand-made dependency graph, and the glue between engine, sounds and notifications |
 | `data/` | Room entities and DAOs, `Repo` (StateFlows over the account that is logged in), `Auth` (`AuthRepository`, accounts, password hashing), preferences, key encryption, `Backup` and `Legacy` (v1 and v2 import) |
-| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `TestCall` (voice call) |
-| `net/` | Gemini, its Live API for calls (`LiveSocket`), KLIPY, Pexels, Unsplash. `Hosts` lets tests use a local server |
+| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `TestCall` (voice call), `Stories` |
+| `net/` | Gemini, its Live API for calls (`LiveSocket`), its voices (`Speech`), KLIPY, Pexels, Unsplash. `Hosts` lets tests use a local server |
 | `backup/` | Automatic copy through MediaStore, v2 WebView import |
-| `audio/` | Sound packs made from PCM with `AudioTrack`, and `CallAudio` (microphone and speaker of a call) |
+| `audio/` | Sound packs made from PCM with `AudioTrack`, `CallAudio` (microphone and speaker of a call) and `VoiceNotes` (makes, caches and plays them) |
 | `work/` | `LifeWorker`, scheduling, notifications and their Reply and Mark as read buttons |
-| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages |
+| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages, `PollView.kt` and `StoryViews.kt` draw those per theme |
 
 `app/src/main/assets/`: `personas.json`, `world.json`, `emoji.json`. Room schemas are in `app/schemas` and are committed.
 
@@ -69,6 +69,15 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 - The Live API takes the key in the address, so never log or show that address.
 - A friend keeps one voice, from `voiceFor`.
 
+## Voice notes, polls and stories
+
+- A voice note is only words until someone presses play. Then `Speech` makes the sound and `VoiceNotes` keeps it in the cache, never in Room or a backup. Don't make sound ahead of time, it uses up the free limit.
+- `pollsIn` decides where polls can be made: every chat in Discord, groups only in Signal and Telegram. A poll that exists shows in every theme.
+- Friends vote with `[VOTE:n]` in an answer. Whoever stays silent votes later in `ChatEngine.tally`.
+- Stories exist only for `STORY_THEMES`, so never in Discord: not shown, not posted, not mentioned in a prompt. They are gone after a day.
+- When a friend posts, sees a story or changes their picture comes from `hash` and dates, so it doesn't matter how often the app wakes up.
+- A reply to a story quotes it with the ID `story:<id>`.
+
 ## Themes
 
 Three themes, and each is a full layout, not a palette: navigation, top bar, list rows, bubbles and tails, read marks, composer, settings and profile all differ. A new screen or element needs a decision for each of `discord`, `signal` and `telegram`. A removed or unknown theme in an old file becomes `discord`. Run the screenshot tests and look at all three after a UI change.
@@ -104,7 +113,7 @@ The point of the app is that friends feel like people. In prompts, personas and 
 - They can be wrong, forget, change the subject, leave you on read and be busy.
 - What they say has to match their clock, week, activity and memory. The state comes from `Life`, never from the model.
 - Thinking never reaches a chat: `Net` drops thought parts and leaked tags, and gives a slow model a time limit before Flash-Lite takes over. Typing dots are cleared in `finally`.
-- Reply markup: `|||` splits bubbles, `[REACT:emoji]` reacts, `[VOICE: ...]` is a voice note.
+- Reply markup: `|||` splits bubbles, `[REACT:emoji]` reacts, `[VOICE: ...]` is a voice note, `[VOTE:n]` votes, `[POLL: question | a | b]` is a poll.
 
 ## Text in the app
 

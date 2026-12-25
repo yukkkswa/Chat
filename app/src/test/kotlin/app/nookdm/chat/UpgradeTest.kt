@@ -41,7 +41,7 @@ class UpgradeTest {
         }
         val db = NookDatabase.open(app)
         try {
-            assertEquals("Ann", db.people().all(GUEST).single().name); assertEquals("still here", db.messages().all(GUEST).single().text); assertEquals("deco:arc", db.store().all(GUEST).single().item); assertEquals(3, db.accounts().size(GUEST) + 1)
+            assertEquals("Ann", db.people().all(GUEST).single().name); assertEquals(0L, db.people().all(GUEST).single().picAt); assertTrue(db.stories().all(GUEST).isEmpty()); assertEquals("still here", db.messages().all(GUEST).single().text); assertEquals("deco:arc", db.store().all(GUEST).single().item); assertEquals(3, db.accounts().size(GUEST) + 1)
         } finally { db.close() }
     }
 }

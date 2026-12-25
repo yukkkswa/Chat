@@ -8,10 +8,12 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.testing.WorkManagerTestInitHelper
+import app.nookdm.chat.audio.Playback
 import app.nookdm.chat.data.*
 import app.nookdm.chat.engine.Catalog
 import app.nookdm.chat.engine.Dev
 import app.nookdm.chat.engine.Force
+import app.nookdm.chat.engine.hash
 import app.nookdm.chat.net.Hosts
 import app.nookdm.chat.work.Background
 import app.nookdm.chat.work.Notifier
@@ -45,13 +47,23 @@ class AppTest {
     @Before fun up() {
         WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().build())
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { asked += request.body?.utf8() ?: ""; return MockResponse.Builder().code(200).body(NookJson.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.buildJsonObject { put("candidates", kotlinx.serialization.json.JsonArray(listOf(NookJson.parseToJsonElement("""{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(answer)}}]}}""")))) })).build() } }
+        server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { asked += request.body?.utf8() ?: ""; if ("interactions" in request.url.encodedPath) return spoken(); return MockResponse.Builder().code(200).body(NookJson.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.buildJsonObject { put("candidates", kotlinx.serialization.json.JsonArray(listOf(NookJson.parseToJsonElement("""{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(answer)}}]}}""")))) })).build() } }
         server.start(); val u = server.url("/").toString().trimEnd('/')
-        g = Graph(app, Hosts(u, u, u, u), Room.inMemoryDatabaseBuilder(app, NookDatabase::class.java).build(), "test${System.nanoTime()}")
+        g = Graph(app, Hosts(u, u, u, u), Room.inMemoryDatabaseBuilder(app, NookDatabase::class.java).build(), "test${System.nanoTime()}", speaker)
         g.engine.pace = 0.0
         runBlocking { g.repo.awaitReady(); g.restore(Demo.backup(withKeys = true)); g.auth.later() }
     }
     @After fun down() = server.close()
+
+    /** A second of sound, the way Gemini sends it. */
+    private fun spoken(): MockResponse { val pcm = ByteArray(48_000) { (it / 480).toByte() }; return MockResponse.Builder().code(200).body("""{"steps":[{"type":"model_output","content":[{"type":"audio","mime_type":"audio/l16","data":"${java.util.Base64.getEncoder().encodeToString(pcm)}"}]}]}""").build() }
+    private val speaker = object : app.nookdm.chat.audio.Speaker {
+        val played = CopyOnWriteArrayList<Pair<Long, Int>>(); @Volatile var where = 0; @Volatile var finish: (() -> Unit)? = null; @Volatile var pace = 1f
+        override fun play(file: java.io.File, from: Int, speed: Float, done: () -> Unit): Boolean { played += file.length() to from; finish = done; return true }
+        override fun at() = where
+        override fun speed(speed: Float) { pace = speed }
+        override fun stop() { finish = null }
+    }
     private fun wait(what: String, ok: suspend () -> Boolean) = runBlocking { try { withTimeout(15_000) { while (!ok()) delay(20) } } catch (e: kotlinx.coroutines.TimeoutCancellationException) { fail("Waited too long: $what") } }
     private suspend fun log(id: String) = g.repo.db.messages().recent(id, 50)
 
@@ -183,7 +195,7 @@ class AppTest {
     @Test fun `every developer trigger puts something in the chat`() = runBlocking {
         try {
             answer = "probably going home soon then ||| ok"; Dev.unlock(); Dev.edit { it.copy(speed = 0, awake = true) }
-            for (f in Force.entries) { val before = log("theo").firstOrNull()?.ts ?: 0; withTimeout(20_000) { g.engine.force("theo", f).join() }; assertTrue(f.name, log("theo").any { it.sender == "theo" && it.ts > before }); assertTrue(f.name, g.engine.live.value["theo"]?.typing.isNullOrEmpty()) }
+            for (f in Force.entries - Force.STORY - Force.LOOK) { val before = log("theo").firstOrNull()?.ts ?: 0; withTimeout(20_000) { g.engine.force("theo", f).join() }; assertTrue(f.name, log("theo").any { it.sender == "theo" && it.ts > before }); assertTrue(f.name, g.engine.live.value["theo"]?.typing.isNullOrEmpty()) }
             assertTrue(log("theo").any { it.media?.type == Media.LINK }); assertTrue(log("theo").any { it.edited && it.was.isNotEmpty() }); assertTrue(Dev.state.value.calls.isNotEmpty()); assertFalse(Dev.state.value.calls.any { "test-gemini" in it.prompt })
         } finally { Dev.reset() }
         assertFalse(Dev.awake); assertEquals(1.0, Dev.pace, 0.0)
@@ -199,12 +211,88 @@ class AppTest {
         wait("no dots") { g.engine.live.value["gc"]?.typing.isNullOrEmpty() }
     }
 
+    // ---------- voice notes ----------
+    @Test fun `a voice note is made once, plays, pauses and goes on`() = runBlocking {
+        val m = log("maya").single { it.media?.type == Media.VOICE }; val v = g.voices; v.clear(); val tap = { g.playVoice(m) { fail(it) } }
+        assertTrue(asked.none { "speech_metadata" in it })
+        tap(); wait("the sound") { v.now.value?.phase == Playback.PLAYING }; assertEquals(48_044L to 0, speaker.played.last()); assertEquals(1000, v.clips.value[m.id]!!.length)
+        speaker.where = 400; tap(); assertEquals(Playback.PAUSED, v.now.value!!.phase); assertEquals(400, v.now.value!!.at)
+        tap(); wait("the rest") { v.now.value?.phase == Playback.PLAYING }; assertEquals(400, speaker.played.last().second)
+        v.faster(); assertEquals(1.5f, speaker.pace); speaker.finish!!(); assertNull(v.now.value)
+        tap(); wait("it again") { v.now.value?.phase == Playback.PLAYING }; assertEquals(1, asked.count { "speech_metadata" in it }); v.stop(); assertNull(v.now.value)
+    }
+
+    @Test fun `without a key a voice note says what is missing`() = runBlocking {
+        g.voices.clear(); g.repo.editKeys { it.copy(gemini = "") }; var said = ""; g.playVoice(log("maya").single { it.media?.type == Media.VOICE }) { said = it }
+        wait("the reason") { "API key" in said }; assertNull(g.voices.now.value)
+    }
+
+    // ---------- polls ----------
+    private fun poll(q: String, vararg o: String, many: Boolean = false) = Media(Media.POLL, title = q, poll = Poll(o.map { Choice(it) }, many))
+    private suspend fun open(id: String) = log(id).last { it.media?.type == Media.POLL }.media!!.poll!!
+    private suspend fun due(id: String) { if (id == "gc") g.repo.editGroup(id) { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) } else g.repo.editPerson(id) { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) } }
+
+    @Test fun `a friend votes in your poll`() = runBlocking {
+        answer = "[VOTE:2] obviously"; g.engine.send("theo", "", poll("tea or coffee", "tea", "coffee")).join()
+        wait("the vote") { due("theo"); g.engine.sweep(true); "theo" in open("theo").options[1].by }
+        assertTrue(asked.any { "tea or coffee" in it }); wait("the comment") { log("theo").any { it.sender == "theo" && it.text.length > 6 } }; assertTrue(log("theo").none { "VOTE" in it.text })
+    }
+
+    @Test fun `you can vote once, change it and take it back`() = runBlocking {
+        g.engine.send("rin", "", poll("one", "a", "b")).join(); val id = log("rin").first { it.media?.poll != null }.id
+        suspend fun mine() = open("rin").options.map { ME in it.by }
+        g.engine.vote(id, 0).join(); assertEquals(listOf(true, false), mine()); g.engine.vote(id, 1).join(); assertEquals(listOf(false, true), mine()); g.engine.vote(id, 1).join(); assertEquals(listOf(false, false), mine())
+    }
+
+    @Test fun `a group votes, also the ones who say nothing`() = runBlocking {
+        answer = """[{"who":"maya.exe","vote":1},{"who":"theo.exe","text":"easy","vote":1}]"""; g.engine.send("gc", "", poll("movie", "alien", "shrek")).join()
+        wait("a vote") { due("gc"); g.engine.sweep(true); open("gc").voters.isNotEmpty() }; assertFalse(ME in open("gc").voters)
+        // One in ten never votes, which depends on the poll. This one gets everybody.
+        val id = (0..999).map { "poll$it" }.first { m -> listOf("maya", "theo", "rin").all { hash(m + it) < .9 } }
+        g.repo.addMessage(Message(id, "gc", "maya", "", System.currentTimeMillis() - MINUTE, poll("snack", "chips", "fruit"))); g.engine.sweep(true)
+        assertEquals(setOf("maya", "theo", "rin"), g.repo.db.messages().get(id)!!.media!!.poll!!.voters.toSet())
+    }
+
+    @Test fun `friends make polls, but only where the real app has them`() = runBlocking {
+        try {
+            Dev.unlock(); Dev.edit { it.copy(speed = 0, awake = true) }
+            answer = "[POLL: worst chore | dishes | laundry]"; withTimeout(20_000) { g.engine.force("theo", Force.POLL).join() }
+            val m = log("theo").first { it.media?.type == Media.POLL }; assertEquals("theo", m.sender); assertEquals(2, m.media!!.poll!!.options.size); assertTrue("worst chore" in m.media.title.lowercase())
+            g.repo.editSettings { it.copy(theme = "signal") }; g.repo.db.messages().delete(m.id)
+            answer = """[{"who":"theo.exe","poll":{"question":"where next","options":["bar","home","bar"]}},{"who":"maya.exe","text":"home"}]"""; withTimeout(20_000) { g.engine.force("theo", Force.POLL).join() }
+            assertTrue(log("theo").none { it.media?.type == Media.POLL }); assertEquals(2, open("gc").options.size)
+        } finally { Dev.reset() }
+    }
+
+    // ---------- stories ----------
+    @Test fun `stories live a day, and never in Discord`() = runBlocking {
+        assertFalse(g.stories.force("theo")); g.repo.editSettings { it.copy(theme = "telegram") }; answer = """{"text":"why is it so loud","photo":""}"""
+        assertTrue(g.stories.force("theo")); wait("the story") { g.repo.stories.value.any { it.author == "theo" && "loud" in it.text.lowercase() } }
+        val s = g.repo.stories.value.single { it.author == "theo" }; g.repo.editStory(s.id) { it.copy(ts = System.currentTimeMillis() - DAY - 1) }; g.stories.sweep(); wait("it to go") { g.repo.stories.value.none { it.id == s.id } }
+    }
+
+    @Test fun `friends look at your story, and one can answer it`() = runBlocking {
+        try {
+            Dev.unlock(); Dev.edit { it.copy(speed = 0, awake = true) }; g.repo.editSettings { it.copy(theme = "signal") }; answer = "lol where is that"
+            repeat(6) { g.stories.postMine("look at this $it", "", 1) }; g.stories.sweep(); wait("views") { g.repo.stories.value.any { it.mine && it.views.isNotEmpty() } }
+            val s = g.repo.stories.value.first { it.mine }; g.engine.stopAll(); g.repo.editPerson("jonah") { it.copy(awaiting = false) }; g.engine.answerStory("jonah", s)
+            wait("the answer") { log("jonah").any { it.reply?.id == Story.REF + s.id && it.text.length > 6 } }; assertTrue(asked.any { "their story" in it && s.text in it })
+            val text = NookJson.encodeToString(Backup.serializer(), g.repo.snapshot(false)); assertEquals(g.repo.stories.value.map { it.id }.toSet(), Backup.parse(text, g.files).worlds.single().stories.map { it.id }.toSet())
+        } finally { Dev.reset() }
+    }
+
+    @Test fun `friends change their bio, one by one`() = runBlocking {
+        answer = """{"bio":"ask me tomorrow"}"""; val old = g.repo.friend("theo")!!.bio; assertTrue("key" in g.social.forceLook("theo")); val p = g.repo.friend("theo")!!
+        assertNotEquals(old, p.bio); assertTrue(p.bioAt > System.currentTimeMillis() - MINUTE); assertEquals(g.repo.friend("maya")!!.bio, Demo.person("maya", "gdplayer", "Maya").bio)
+    }
+
     private val manager get() = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private fun note(id: String) = manager.activeNotifications.find { it.tag == id }?.notification
     private fun lines(id: String) = note(id)?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }?.messages?.map { it.text.toString() }.orEmpty()
     private val maya get() = g.repo.friend("maya")!!
 
     @Test fun `a reply from the notification is sent, shown and gets an answer`() = runBlocking {
+        g.engine.pace = 1.0 // The answer takes its time, so it can't arrive before the checks.
         g.alert("maya", maya, "Maya", "u up", false); wait("the notification") { note("maya") != null }
         assertEquals(listOf("Reply", "Mark as Read"), note("maya")!!.actions.map { it.title.toString() }); assertEquals(1, note("maya")!!.actions[0].remoteInputs.size)
         g.fromNotification(Notifier.REPLY, "maya", g.repo.session.value!!, "yeah whats up")

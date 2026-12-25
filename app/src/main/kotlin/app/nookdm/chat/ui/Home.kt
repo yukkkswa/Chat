@@ -73,11 +73,13 @@ import kotlinx.coroutines.launch
 
 private class Tab(val id: String, val icon: ImageVector)
 private val TABS = listOf(Tab(Ui.HOME, Ic.msg), Tab(Ui.FRIENDS, Ic.users), Tab(Ui.STORE, Ic.shop), Tab(Ui.YOU, Ic.gear))
+private val SIGNAL_TABS = listOf(TABS[0], TABS[1], Tab(Ui.STORIES, Ic.story), TABS[2])
 
 fun tabName(theme: String, tab: String): String = when (tab) {
     Ui.HOME -> if (theme == "discord") "Messages" else "Chats"
     Ui.FRIENDS -> if (theme == "telegram") "Contacts" else "Friends"
     Ui.STORE -> if (theme == "discord") "Shop" else "Store"
+    Ui.STORIES -> "Stories"
     else -> "Settings"
 }
 
@@ -85,16 +87,18 @@ fun tabName(theme: String, tab: String): String = when (tab) {
 @Composable
 fun MainScreen() {
     val s = skin; val u = ui
+    // Only Signal has this tab, so another theme starts with the chats.
+    LaunchedEffect(s.id) { if (u.tab == Ui.STORIES && s.id != "signal") u.tab = Ui.HOME }
     BackHandler(u.tab != Ui.HOME) { u.tab = Ui.HOME }
     BackHandler(u.tab == Ui.HOME && (u.searching || u.query.isNotEmpty() || u.filter != "all")) { u.searching = false; u.query = ""; u.filter = "all" }
     LaunchedEffect(u.tab) { u.lifted = false }
-    val content: @Composable () -> Unit = { when (u.tab) { Ui.HOME -> HomeTab(); Ui.FRIENDS -> FriendsTab(); Ui.STORE -> StoreTab(); else -> SettingsTab() } }
+    val content: @Composable () -> Unit = { when (u.tab) { Ui.HOME -> HomeTab(); Ui.FRIENDS -> FriendsTab(); Ui.STORE -> StoreTab(); Ui.STORIES -> StoriesTab(); else -> SettingsTab() } }
     Box(Modifier.fillMaxSize().background(s.deep)) {
         when (s.nav) {
             Nav.RAIL -> if (u.tab == Ui.HOME) DiscordHome() else Column(Modifier.fillMaxSize()) { Box(Modifier.statusBarsPadding()) { PageBar(tabName(s.id, u.tab), close = true) { if (u.tab == Ui.FRIENDS) IconBtn(Ic.useradd, "Add friend", tint = s.bright, size = 22.dp) { u.addFriend() } } }; content() }
             Nav.BAR -> Column(Modifier.fillMaxSize()) {
                 if (u.tab == Ui.YOU) Box(Modifier.background(if (u.lifted) s.card else s.deep).statusBarsPadding()) { PageBar("Settings", back = { u.tab = Ui.HOME }) } else SignalBar()
-                Box(Modifier.weight(1f)) { content(); if (u.tab == Ui.HOME) SignalButtons(Modifier.align(Alignment.BottomEnd)) }
+                Box(Modifier.weight(1f)) { content(); if (u.tab == Ui.HOME) SignalButtons(Modifier.align(Alignment.BottomEnd)) else if (u.tab == Ui.STORIES) Box(Modifier.align(Alignment.BottomEnd).padding(15.dp).shadow(4.dp, RoundedCornerShape(17.dp)).background(s.button).clickable(onClickLabel = "New story") { u.show(Sheet.NewStory) }.size(52.dp), Alignment.Center) { Icon(Ic.edit, "New story", Modifier.size(23.dp), s.bright) } }
                 if (u.tab != Ui.YOU) SignalTabs()
             }
             Nav.GLASS -> {
@@ -110,7 +114,7 @@ fun MainScreen() {
 /** Room at the end of a list, so floating bars never cover the last row. */
 val endSpace: PaddingValues @Composable get() = PaddingValues(bottom = when (skin.nav) { Nav.GLASS -> 112.dp; Nav.BAR -> if (ui.tab == Ui.HOME) 150.dp else 40.dp; else -> 48.dp })
 
-@Composable private fun badge(tab: String) = when (tab) { Ui.HOME -> snap.unread; Ui.FRIENDS -> snap.requests.size; else -> 0 }
+@Composable private fun badge(tab: String) = when (tab) { Ui.HOME -> snap.unread; Ui.FRIENDS -> snap.requests.size; Ui.STORIES -> snap.storytellers.count { snap.ring(it.id) == 1 }; else -> 0 }
 
 /** Tells the bar above whether [state] has moved. */
 @Composable
@@ -211,10 +215,10 @@ private fun SignalButtons(modifier: Modifier) = Column(modifier.padding(end = 15
 private fun SignalTabs() {
     val s = skin; val u = ui
     Row(Modifier.fillMaxWidth().background(s.card).navigationBarsPadding().height(72.dp)) {
-        for (t in TABS.take(3)) {
+        for (t in SIGNAL_TABS) {
             val on = u.tab == t.id
             Column(Modifier.weight(1f).fillMaxHeight().clickable(null, null, role = Role.Tab) { if (!on) u.tick(); u.tab = t.id }.semantics { selected = on }, Arrangement.spacedBy(5.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                Box { Box(Modifier.clip(CircleShape).background(if (on) s.button else Color.Transparent).padding(horizontal = 17.dp, vertical = 4.dp)) { Icon(if (on) when (t.id) { Ui.HOME -> Ic.msgFill; Ui.FRIENDS -> Ic.usersFill; else -> Ic.shopFill } else t.icon, null, Modifier.size(23.dp), s.bright) }; Count(badge(t.id), Modifier.align(Alignment.TopEnd).offset(1.dp, (-4).dp), Color(0xFFD94A3D), Color.White) }
+                Box { Box(Modifier.clip(CircleShape).background(if (on) s.button else Color.Transparent).padding(horizontal = 17.dp, vertical = 4.dp)) { Icon(if (on) when (t.id) { Ui.HOME -> Ic.msgFill; Ui.FRIENDS -> Ic.usersFill; Ui.STORIES -> Ic.story; else -> Ic.shopFill } else t.icon, null, Modifier.size(23.dp), s.bright) }; Count(badge(t.id), Modifier.align(Alignment.TopEnd).offset(1.dp, (-4).dp), Color(0xFFD94A3D), Color.White) }
                 Txt(tabName(s.id, t.id), size = 12f, color = s.bright, weight = if (on) FontWeight.Medium else null, lines = 1)
             }
         }
@@ -301,6 +305,7 @@ private fun HomeTab() {
     LazyColumn(Modifier.fillMaxSize(), state, contentPadding = if (s.flat) PaddingValues(bottom = 118.dp) else endSpace) {
         item("top") { top() }
         if (s.flat) item("act") { ActiveNow() }
+        if (s.id == "telegram" && u.filter == "all") item("stories") { StoryRow() }
         items(rows, { it.id }) { ChatRow(it, Modifier.animateItem()) }
         if (rows.isEmpty()) item("none") { Empty("", if (u.filter == "unread") "You're all caught up." else "Nothing here yet.") }
     }
@@ -356,7 +361,7 @@ fun ChatRow(c: Chat, modifier: Modifier = Modifier) {
     when (s.id) {
         "telegram" -> Column(tap) {
             Row(Modifier.padding(start = 10.dp, end = 14.dp).height(if (tight) 62.dp else 72.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                ChatAvatar(c, if (tight) 46.dp else 54.dp, status = c is Person && x.presence(c).status == "online", ring = s.deep, deco = false)
+                StoryRing(c.id, if (tight) 46.dp else 54.dp) { ChatAvatar(c, it, status = c is Person && x.presence(c).status == "online", ring = s.deep, deco = false) }
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { Row(Modifier.weight(1f), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { if (c is Group) Icon(Ic.usersFill, "Group", Modifier.size(15.dp), s.bright); Title(Modifier.weight(1f, false), 16.5f, s.bright, FontWeight.Medium); Muted() }; if (mine) Ticks(m!!, c, tint = s.link); if (m != null) Txt(Clock.row(m.ts, x.now, s.id), size = 12.5f, color = s.muted) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Row(Modifier.weight(1f)) { if (from.isNotEmpty() && c is Group) Txt(from, size = 15f, color = s.link, lines = 1); Txt(body, size = 15f, color = if (typing.isNotEmpty()) s.link else s.muted, lines = 1) }; Count(c.unread, bg = if (c.muted) Color(0xFF3E4F60) else s.badge) }
@@ -365,7 +370,7 @@ fun ChatRow(c: Chat, modifier: Modifier = Modifier) {
             Line(Modifier.padding(start = 76.dp))
         }
         "signal" -> Row(tap.fillMaxWidth().padding(start = 23.dp, end = 19.dp).heightIn(min = if (tight) 62.dp else 78.dp).padding(vertical = 10.dp), Arrangement.spacedBy(19.dp), Alignment.CenterVertically) {
-            ChatAvatar(c, if (tight) 40.dp else 46.dp, deco = false)
+            StoryRing(c.id, if (tight) 40.dp else 46.dp) { ChatAvatar(c, it, deco = false) }
             Column(Modifier.weight(1f).heightIn(min = 46.dp), Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Row(Modifier.weight(1f), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Title(Modifier.weight(1f, false), 16.5f, s.bright, if (loud) FontWeight.Medium else null); Muted() }; if (m != null) Txt(Clock.row(m.ts, x.now, s.id), size = 13.5f, color = if (loud) s.bright else s.muted, weight = if (loud) FontWeight.Medium else null) }
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) { Txt(from + body, Modifier.weight(1f), 14.5f, if (loud) s.text else s.muted, lines = 2); if (mine) Ticks(m!!, c, Modifier.padding(top = 4.dp), s.muted); Count(c.unread, Modifier.padding(top = 1.dp), if (c.muted) s.button else s.badge, if (c.muted) s.bright else s.onBadge) }

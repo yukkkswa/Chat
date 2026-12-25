@@ -69,6 +69,8 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatId = :chat AND sender != 'sys' AND deleted = 0 AND text LIKE '%' || :q || '%' ESCAPE '\\' ORDER BY ts DESC LIMIT 200") suspend fun find(chat: String, q: String): List<Message>
     @Query("SELECT * FROM messages WHERE accountId = :account AND sender != 'sys' AND deleted = 0 AND text LIKE '%' || :q || '%' ESCAPE '\\' ORDER BY ts DESC LIMIT 20") suspend fun findAll(account: String, q: String): List<Message>
     @Query("SELECT * FROM messages WHERE chatId = :chat AND media IS NOT NULL ORDER BY ts DESC LIMIT 60") fun media(chat: String): Flow<List<Message>>
+    @Query("SELECT * FROM messages WHERE accountId = :account AND ts > :since AND deleted = 0 AND media LIKE '%\"type\":\"poll\"%'") suspend fun polls(account: String, since: Long): List<Message>
+    @Query("SELECT * FROM messages WHERE id = :id") fun watch(id: String): Flow<Message?>
     @Query("SELECT * FROM messages WHERE id = :id") suspend fun get(id: String): Message?
     @Query("SELECT * FROM messages WHERE accountId = :account ORDER BY ts") suspend fun all(account: String): List<Message>
     @Upsert suspend fun put(m: Message)
@@ -105,6 +107,18 @@ interface StoreDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun add(o: List<Owned>)
 }
 
+@Dao
+interface StoryDao {
+    @Query("SELECT * FROM stories WHERE accountId = :account ORDER BY ts") fun watch(account: String): Flow<List<Story>>
+    @Query("SELECT * FROM stories WHERE accountId = :account ORDER BY ts") suspend fun all(account: String): List<Story>
+    @Query("SELECT * FROM stories WHERE id = :id") suspend fun get(id: String): Story?
+    @Upsert suspend fun put(s: Story)
+    @Upsert suspend fun putAll(s: List<Story>)
+    @Query("DELETE FROM stories WHERE id = :id") suspend fun delete(id: String)
+    @Query("DELETE FROM stories WHERE author = :id") suspend fun clear(id: String)
+    @Query("DELETE FROM stories WHERE accountId = :account AND ts < :before") suspend fun dropOld(account: String, before: Long): Int
+}
+
 /** Accounts, and moving or deleting everything one of them has. */
 @Dao
 interface AccountDao {
@@ -115,7 +129,7 @@ interface AccountDao {
     @Upsert suspend fun put(a: Account)
     @Query("DELETE FROM accounts WHERE id = :id") suspend fun delete(id: String)
 
-    @Query("SELECT id FROM people WHERE accountId != :account UNION SELECT id FROM `groups` WHERE accountId != :account UNION SELECT id FROM messages WHERE accountId != :account") suspend fun idsOutside(account: String): List<String>
+    @Query("SELECT id FROM people WHERE accountId != :account UNION SELECT id FROM `groups` WHERE accountId != :account UNION SELECT id FROM messages WHERE accountId != :account UNION SELECT id FROM stories WHERE accountId != :account") suspend fun idsOutside(account: String): List<String>
     @Query("SELECT (SELECT COUNT(*) FROM people WHERE accountId = :account) + (SELECT COUNT(*) FROM messages WHERE accountId = :account)") suspend fun size(account: String): Int
 
     @Query("UPDATE OR IGNORE people SET accountId = :to WHERE accountId = :from") suspend fun movePeople(from: String, to: String)
@@ -126,6 +140,7 @@ interface AccountDao {
     @Query("UPDATE OR IGNORE lore SET accountId = :to WHERE accountId = :from") suspend fun moveLore(from: String, to: String)
     @Query("UPDATE OR IGNORE links SET accountId = :to WHERE accountId = :from") suspend fun moveLinks(from: String, to: String)
     @Query("UPDATE OR IGNORE owned SET accountId = :to WHERE accountId = :from") suspend fun moveOwned(from: String, to: String)
+    @Query("UPDATE OR IGNORE stories SET accountId = :to WHERE accountId = :from") suspend fun moveStories(from: String, to: String)
 
     @Query("DELETE FROM people WHERE accountId = :account") suspend fun clearPeople(account: String)
     @Query("DELETE FROM `groups` WHERE accountId = :account") suspend fun clearGroups(account: String)
@@ -135,10 +150,11 @@ interface AccountDao {
     @Query("DELETE FROM lore WHERE accountId = :account") suspend fun clearLore(account: String)
     @Query("DELETE FROM links WHERE accountId = :account") suspend fun clearLinks(account: String)
     @Query("DELETE FROM owned WHERE accountId = :account") suspend fun clearOwned(account: String)
+    @Query("DELETE FROM stories WHERE accountId = :account") suspend fun clearStories(account: String)
 
     /** Gives everything one account has to another. */
-    @Transaction suspend fun move(from: String, to: String) { movePeople(from, to); moveGroups(from, to); moveMessages(from, to); moveMemories(from, to); movePlans(from, to); moveLore(from, to); moveLinks(from, to); moveOwned(from, to); clearOwned(from) }
-    @Transaction suspend fun clear(account: String) { clearPeople(account); clearGroups(account); clearMessages(account); clearMemories(account); clearPlans(account); clearLore(account); clearLinks(account); clearOwned(account) }
+    @Transaction suspend fun move(from: String, to: String) { movePeople(from, to); moveGroups(from, to); moveMessages(from, to); moveMemories(from, to); movePlans(from, to); moveLore(from, to); moveLinks(from, to); moveOwned(from, to); clearOwned(from); moveStories(from, to) }
+    @Transaction suspend fun clear(account: String) { clearPeople(account); clearGroups(account); clearMessages(account); clearMemories(account); clearPlans(account); clearLore(account); clearLinks(account); clearOwned(account); clearStories(account) }
 }
 
 /** Version 2 put an account on everything. What was there before belongs to nobody until it is claimed. */
@@ -158,7 +174,17 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [Person::class, Group::class, Message::class, Memory::class, Plan::class, Lore::class, Link::class, Owned::class, Account::class], version = 2)
+/** Version 3 has stories, and remembers when somebody last changed their picture or bio. */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(connection: SQLiteConnection) {
+        for (c in listOf("picAt", "bioAt")) connection.execSQL("ALTER TABLE `people` ADD COLUMN `$c` INTEGER NOT NULL DEFAULT 0")
+        connection.execSQL("CREATE TABLE IF NOT EXISTS `stories` (`id` TEXT NOT NULL, `author` TEXT NOT NULL, `kind` TEXT NOT NULL, `text` TEXT NOT NULL, `url` TEXT NOT NULL, `by` TEXT NOT NULL, `credit` TEXT NOT NULL, `hue` INTEGER NOT NULL, `ts` INTEGER NOT NULL, `seen` INTEGER NOT NULL, `views` TEXT NOT NULL, `likes` TEXT NOT NULL, `accountId` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`id`))")
+        connection.execSQL("CREATE INDEX IF NOT EXISTS `index_stories_author` ON `stories` (`author`)")
+        connection.execSQL("CREATE INDEX IF NOT EXISTS `index_stories_accountId` ON `stories` (`accountId`)")
+    }
+}
+
+@Database(entities = [Person::class, Group::class, Message::class, Memory::class, Plan::class, Lore::class, Link::class, Owned::class, Account::class, Story::class], version = 3)
 @TypeConverters(Converters::class)
 abstract class NookDatabase : RoomDatabase() {
     abstract fun people(): PeopleDao
@@ -167,10 +193,11 @@ abstract class NookDatabase : RoomDatabase() {
     abstract fun vault(): VaultDao
     abstract fun store(): StoreDao
     abstract fun accounts(): AccountDao
+    abstract fun stories(): StoryDao
 
     companion object {
         fun open(context: Context, inMemory: Boolean = false): NookDatabase =
             (if (inMemory) Room.inMemoryDatabaseBuilder(context, NookDatabase::class.java).allowMainThreadQueries()
-            else Room.databaseBuilder(context, NookDatabase::class.java, "nook.db")).addMigrations(MIGRATION_1_2).build()
+            else Room.databaseBuilder(context, NookDatabase::class.java, "nook.db")).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 }

@@ -33,6 +33,7 @@ import app.nookdm.chat.data.Relation
 import app.nookdm.chat.data.Reply
 import app.nookdm.chat.data.SYS
 import app.nookdm.chat.data.Settings
+import app.nookdm.chat.data.Story
 import app.nookdm.chat.data.Wearer
 import app.nookdm.chat.data.newId
 import app.nookdm.chat.engine.Case
@@ -42,6 +43,7 @@ import app.nookdm.chat.engine.Life
 import app.nookdm.chat.engine.Live
 import app.nookdm.chat.engine.Presence
 import app.nookdm.chat.engine.STATUS_NAME
+import app.nookdm.chat.engine.STORY_THEMES
 import app.nookdm.chat.engine.previewOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -72,7 +74,7 @@ import kotlinx.serialization.Serializable
 data class Snap(
     val people: Map<String, Person> = emptyMap(), val groups: Map<String, Group> = emptyMap(), val links: Set<Link> = emptySet(), val lasts: Map<String, Message> = emptyMap(),
     val live: Map<String, Live> = emptyMap(), val prefs: Prefs = Prefs(), val keys: ApiKeys = ApiKeys(), val owned: Set<String> = emptySet(), val loaded: Boolean = false, val now: Long = System.currentTimeMillis(),
-    val device: Device = Device(), val auth: AuthState = AuthState.Loading, val accounts: List<AccountInfo> = emptyList(), val dev: Boolean = false,
+    val device: Device = Device(), val auth: AuthState = AuthState.Loading, val accounts: List<AccountInfo> = emptyList(), val dev: Boolean = false, val stories: List<Story> = emptyList(),
 ) {
     val me get() = prefs.me
     val settings: Settings get() = prefs.settings
@@ -82,6 +84,13 @@ data class Snap(
     /** Newest first, like every chat app. */
     val chats: List<Chat> by lazy { (friends + groups.values).sortedByDescending { lasts[it.id]?.ts ?: it.since } }
     val unread: Int by lazy { chats.count { it.unread > 0 && !it.muted } }
+    /** What is up right now, by who posted it, oldest first. Empty in a theme without stories. */
+    private val up: Map<String, List<Story>> by lazy { if (settings.theme !in STORY_THEMES) emptyMap() else stories.filter { now - it.ts < Story.LIFE }.groupBy { it.author } }
+    fun storiesOf(id: String): List<Story> = up[id].orEmpty()
+    /** 0 when somebody has no story, 1 when there is something new in it, 2 when you have seen it all. */
+    fun ring(id: String): Int = storiesOf(id).let { l -> if (l.isEmpty()) 0 else if (l.any { !it.seen }) 1 else 2 }
+    /** Friends with a story, whoever has something new first. */
+    val storytellers: List<Person> by lazy { friends.filter { !it.blocked && ring(it.id) > 0 }.sortedWith(compareBy({ ring(it.id) }, { -storiesOf(it.id).last().ts })) }
     fun friend(id: String) = people[id]?.takeIf { it.relation == Relation.FRIEND }
     fun chat(id: String): Chat? = friend(id) ?: groups[id]
     fun members(g: Group) = g.members.mapNotNull { friend(it) }
@@ -99,10 +108,10 @@ data class Snap(
 class AppModel(val graph: Graph) : ViewModel() {
     private val clock: Flow<Long> = flow { while (true) { emit(System.currentTimeMillis()); delay(10_000) } }
     val snap: StateFlow<Snap> = graph.repo.run {
-        combine(listOf(people, groups, links, lasts, graph.engine.live, prefs, keys, owned, loaded, clock, device, graph.auth.state, graph.auth.accounts, Dev.state.map { it.on }.distinctUntilChanged())) { a ->
+        combine(listOf(people, groups, links, lasts, graph.engine.live, prefs, keys, owned, loaded, clock, device, graph.auth.state, graph.auth.accounts, Dev.state.map { it.on }.distinctUntilChanged(), stories)) { a ->
             @Suppress("UNCHECKED_CAST")
-            Snap(a[0] as Map<String, Person>, a[1] as Map<String, Group>, a[2] as Set<Link>, a[3] as Map<String, Message>, a[4] as Map<String, Live>, a[5] as Prefs, a[6] as ApiKeys, a[7] as Set<String>, a[8] as Boolean, a[9] as Long, a[10] as Device, a[11] as AuthState, a[12] as List<AccountInfo>, a[13] as Boolean)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Snap(people.value, groups.value, links.value, lasts.value, graph.engine.live.value, prefs.value, keys.value, owned.value, loaded.value, device = device.value, auth = graph.auth.state.value, accounts = graph.auth.accounts.value))
+            Snap(a[0] as Map<String, Person>, a[1] as Map<String, Group>, a[2] as Set<Link>, a[3] as Map<String, Message>, a[4] as Map<String, Live>, a[5] as Prefs, a[6] as ApiKeys, a[7] as Set<String>, a[8] as Boolean, a[9] as Long, a[10] as Device, a[11] as AuthState, a[12] as List<AccountInfo>, a[13] as Boolean, a[14] as List<Story>)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Snap(people.value, groups.value, links.value, lasts.value, graph.engine.live.value, prefs.value, keys.value, owned.value, loaded.value, device = device.value, auth = graph.auth.state.value, accounts = graph.auth.accounts.value, stories = stories.value))
     }
     fun run(block: suspend CoroutineScope.() -> Unit) { graph.scope.launch(block = block) }
 }
@@ -130,6 +139,11 @@ sealed interface Sheet {
     data object DeleteAccount : Sheet
     data class DevCall(val call: app.nookdm.chat.engine.Call) : Sheet
     data class TestCall(val id: String) : Sheet
+    data class NewPoll(val onDone: (Media) -> Unit) : Sheet
+    data class Votes(val message: String) : Sheet
+    data object NewStory : Sheet
+    /** Everything [who] has up, or just the story [only]. */
+    data class StoryView(val who: String, val only: String = "") : Sheet
 }
 
 class Option(val icon: androidx.compose.ui.graphics.vector.ImageVector, val label: String, val count: Int = 0, val danger: Boolean = false, val go: () -> Unit)
@@ -170,6 +184,12 @@ class Ui(val model: AppModel, private val nav: NavHostController, val scope: Cor
         if (id != ME && graph.repo.person(id) == null) return
         if (fullProfile()) { closeAll(); nav.navigate(ProfileRoute(id)) { launchSingleTop = true } } else { sheets.removeAll { it is Sheet.Profile }; show(Sheet.Profile(id)) }
     }
+    fun story(who: String) = show(Sheet.StoryView(who))
+    /** Opens the story an answer is about, if it is still up. */
+    fun storyRef(ref: String) {
+        val s = graph.repo.stories.value.find { it.id == ref.removePrefix(Story.REF) && System.currentTimeMillis() - it.ts < Story.LIFE }
+        if (s == null || graph.repo.settings.theme !in STORY_THEMES) say("That story isn't up any more") else show(Sheet.StoryView(s.author, s.id))
+    }
     fun sound(kind: String) = graph.sound(kind)
     /** The smallest vibration there is, for crossing a line or sending. */
     fun tick() = buzz(6)
@@ -179,7 +199,7 @@ class Ui(val model: AppModel, private val nav: NavHostController, val scope: Cor
     fun newMenu() = show(Sheet.Menu("", listOf(Option(Ic.useradd, "Add friend") { addFriend() }, Option(Ic.users, "New group") { closeAll(); groupMenu() })))
     fun readAll() { for (c in graph.repo.chats()) if (c.unread > 0) graph.engine.read(c.id) }
 
-    companion object { const val HOME = "home"; const val FRIENDS = "req"; const val STORE = "store"; const val YOU = "you" }
+    companion object { const val HOME = "home"; const val FRIENDS = "req"; const val STORE = "store"; const val YOU = "you"; const val STORIES = "stories" }
 }
 
 val LocalUi = staticCompositionLocalOf<Ui> { error("No Ui") }

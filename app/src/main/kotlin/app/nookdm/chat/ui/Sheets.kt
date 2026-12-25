@@ -98,6 +98,10 @@ fun SheetHost() {
             Sheet.NewPassword -> Bottom(sheet) { NewPassword(close) }
             Sheet.DeleteAccount -> Bottom(sheet) { DeleteAccount(close) }
             is Sheet.DevCall -> Bottom(sheet) { DevCallView(sheet.call) }
+            is Sheet.NewPoll -> Bottom(sheet) { NewPoll(sheet, close) }
+            is Sheet.Votes -> Bottom(sheet) { VotesSheet(sheet.message, close) }
+            Sheet.NewStory -> NewStory(close)
+            is Sheet.StoryView -> StoryViewer(sheet.who, sheet.only, close)
             is Sheet.TestCall -> Bottom(sheet) { TestCallView(sheet.id, close) }
         }
     }

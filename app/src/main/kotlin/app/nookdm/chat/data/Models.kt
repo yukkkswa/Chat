@@ -129,6 +129,9 @@ data class Person(
     val offUntil: Long = 0,
     val lookAt: Long = 0,
     val customAt: Long = 0,
+    /** When they last changed their picture and their bio. */
+    @ColumnInfo(defaultValue = "0") val picAt: Long = 0,
+    @ColumnInfo(defaultValue = "0") val bioAt: Long = 0,
     val wantsPic: Boolean = true,
     // Friend requests
     val requestAt: Long = 0,
@@ -166,6 +169,21 @@ data class Group(
     override val since: Long get() = created
 }
 
+/** One answer in a poll, and who picked it. */
+@Immutable
+@Serializable
+data class Choice(val text: String, val by: List<String> = emptyList())
+
+/** What makes a [Media.POLL]. The question is the title of the media. */
+@Immutable
+@Serializable
+data class Poll(val options: List<Choice>, val many: Boolean = false) {
+    val voters: Set<String> get() = options.flatMapTo(LinkedHashSet()) { it.by }
+
+    /** [who] picks option [i], or takes the vote back. */
+    fun toggle(who: String, i: Int) = copy(options = options.mapIndexed { k, o -> if (k == i) o.copy(by = if (who in o.by) o.by - who else o.by + who) else if (many) o else o.copy(by = o.by - who) })
+}
+
 @Immutable
 @Serializable
 data class Media(
@@ -176,6 +194,7 @@ data class Media(
     val kind: String = "",
     val w: Int = 0,
     val h: Int = 0,
+    val poll: Poll? = null,
 ) {
     companion object {
         const val GIF = "gif"
@@ -186,6 +205,7 @@ data class Media(
         const val MUSIC = "music"
         /** A share card. [kind] is the service, [title] and [by] are made up, and there is no address behind it. */
         const val LINK = "link"
+        const val POLL = "poll"
         val PICTURES = setOf(GIF, STICKER, IMAGE)
     }
 }
@@ -222,6 +242,40 @@ data class Message(
 ) {
     val mine: Boolean get() = sender == ME
     val isPicture: Boolean get() = media != null && media.type in Media.PICTURES
+}
+
+/** Something shown for a day in the themes whose app has stories. [author] is [ME] or a friend. */
+@Immutable
+@Serializable
+@Entity(tableName = "stories", indices = [Index("author"), Index("accountId")])
+data class Story(
+    @PrimaryKey val id: String,
+    val author: String,
+    val kind: String = TEXT,
+    /** The words on it, or the caption, or the name of the song. */
+    val text: String = "",
+    val url: String = "",
+    /** Who sings the song, or what a friend's photo shows. */
+    val by: String = "",
+    val credit: String = "",
+    val hue: Int = 0,
+    val ts: Long,
+    /** Whether you have seen it. */
+    val seen: Boolean = false,
+    /** The friends who have seen yours. */
+    val views: List<String> = emptyList(),
+    val likes: List<Reaction> = emptyList(),
+    @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
+) {
+    val mine: Boolean get() = author == ME
+    companion object {
+        const val TEXT = "text"
+        const val PHOTO = "photo"
+        const val SONG = "song"
+        const val LIFE = DAY
+        /** An answer to a story quotes it under this name, so nothing looks for a message. */
+        const val REF = "story:"
+    }
 }
 
 /** One line in the hidden memory vault. [kind] is a name from [VAULT], or [SELF]. */

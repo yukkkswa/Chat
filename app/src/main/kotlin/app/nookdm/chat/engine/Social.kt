@@ -45,7 +45,7 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
             Person(
                 id = newId(), persona = p.id, relation = relation, name = id.name, username = id.username, pronouns = id.pronouns, bio = id.bio, custom = id.custom, hue = Random.nextInt(6),
                 country = l.country, tz = l.tz, bed = l.bed, wake = l.wake, cond = l.cond, memory = l.memory, attach = l.attach, typo = l.typo, workdays = l.workdays, gym = l.gym,
-                created = now - (between(60.0, 2600.0) * DAY).toLong(), moodTs = now, lookAt = now, customAt = now, memAt = 8 + Random.nextInt(3), wantsPic = chance(.82),
+                created = now - (between(60.0, 2600.0) * DAY).toLong(), moodTs = now, lookAt = now, customAt = now, picAt = now - (hash(id.username) * 20 * DAY).toLong(), bioAt = now - (hash(id.username + "bio") * 12 * DAY).toLong(), memAt = 8 + Random.nextInt(3), wantsPic = chance(.82),
             ),
         )
     }
@@ -85,6 +85,7 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
                 val knows = if (repo.friends.isNotEmpty() && chance(.42)) repo.friends.shuffled().take(if (chance(.35)) 2 else 1).map { it.id } else emptyList()
                 repo.addPerson(s.copy(knows = knows, requestAt = now() + if (i > 0) between(HOUR, 7 * HOUR) else 0))
             }
+            restyle(now)
             for (f in repo.friends) {
                 val pic = if (f.avatar.isEmpty()) withPicture(f) else f
                 repo.editPerson(f.id) { p ->
@@ -119,9 +120,49 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
                 "fx" -> if (new.fx.isEmpty()) q else q.copy(fx = new.fx)
                 else -> if (new.plate.isEmpty()) q else q.copy(plate = new.plate)
             }
-            if (chance(.3)) q = q.copy(bio = if (chance(.2)) "" else World.data.bios.getValue(p.role.cat).pick())
         }
         return q
+    }
+
+    /** How many days somebody keeps a picture and a bio. A few people never touch theirs. */
+    fun picDays(p: Person): Int = hash(p.id + "pic").let { if (it < .15 || !p.wantsPic) 0 else (16 + it * 60).toInt() }
+    fun bioDays(p: Person): Int = hash(p.id + "bio").let { if (it < .15) 0 else (7 + it * 35).toInt() }
+
+    /** New pictures and bios, a few a day at most, so it's one friend at a time and never all of them. */
+    private suspend fun restyle(now: Long) {
+        // Friends from before 3.4 have no date yet. They get one in the past, so the first change isn't weeks away.
+        for (f in repo.friends) if (f.picAt == 0L || f.bioAt == 0L) repo.editPerson(f.id) { it.copy(picAt = if (it.picAt > 0) it.picAt else now - (hash(it.id + "p0") * picDays(it) * DAY).toLong(), bioAt = if (it.bioAt > 0) it.bioAt else now - (hash(it.id + "b0") * bioDays(it) * DAY).toLong()) }
+        val live = repo.friends.filter { !it.blocked }.shuffled()
+        for (f in live.filter { picDays(it) > 0 && now - it.picAt > picDays(it) * DAY }.take(2)) newPicture(f.id)
+        for (f in live.filter { bioDays(it) > 0 && now - it.bioAt > bioDays(it) * DAY }.take(3)) newBio(f.id)
+    }
+
+    /** False when no photo service is set up or nothing new was found. The old picture stays then. */
+    private suspend fun newPicture(id: String): Boolean {
+        val p = repo.friend(id) ?: return false
+        if (!photos.ready) return false
+        val x = try { photos.forPersona(p.role, repo.people.value.values.mapTo(HashSet()) { it.avatar }) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        if (x == null || x.url == p.avatar) return false
+        repo.editPerson(id) { it.copy(avatar = x.url, credit = x.credit, picAt = now()) }
+        return true
+    }
+
+    private suspend fun newBio(id: String) {
+        val p = repo.friend(id) ?: return
+        var bio = World.data.bios.getValue(p.role.cat).filter { it != p.bio }.pick()
+        if (chance(.1)) bio = ""
+        else if (repo.keys.value.gemini.isNotBlank()) try {
+            val t = gemini.askJson(engine.prompts.bio(p, now()), 512, Gemini.LITE).at("bio").str().trim()
+            if (t.isNotEmpty() && t.length <= 120 && !HEAVY.containsMatchIn(t)) bio = fingerprint(p, cleanBubble(p, t), now())
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { /* the built-in one is fine */ }
+        repo.editPerson(id) { it.copy(bio = bio, bioAt = now()) }
+    }
+
+    /** Developer Mode. Returns what to tell the person. */
+    suspend fun forceLook(id: String): String {
+        val p = repo.friend(id) ?: return "This friend is gone"
+        val pic = newPicture(id); newBio(id)
+        return if (pic) "${p.shown} has a new picture and bio" else if (photos.ready) "${p.shown} has a new bio. No new picture was found" else "${p.shown} has a new bio. Pictures need a Pexels or Unsplash key"
     }
 
     /** Something small that happened between two friends who know each other. */

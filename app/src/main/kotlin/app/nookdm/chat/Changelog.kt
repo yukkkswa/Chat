@@ -2,6 +2,13 @@ package app.nookdm.chat
 
 /** What's New. Opens once after every update, so each versionName in app/build.gradle.kts needs an entry here. */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "3.4.0" to listOf(
+        "Voice notes have sound now. Press play and your friend says it out loud, in a voice of their own",
+        "Polls: in every Discord chat, and in Signal and Telegram groups. Friends vote and sometimes make their own",
+        "Stories in the Signal and Telegram themes. Friends post them, see yours, and now and then answer",
+        "Friends change their picture and bio every so often",
+        "Developer Mode can make a friend start a poll, post a story or change their look",
+    ),
     "3.2.0" to listOf(
         "Nook has a new icon",
         "Reply to a message or mark it as read right from the notification",

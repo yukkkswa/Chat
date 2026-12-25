@@ -70,7 +70,9 @@ import app.nookdm.chat.engine.DEVICE
 import app.nookdm.chat.engine.CAPS
 import app.nookdm.chat.engine.Life
 import app.nookdm.chat.engine.Presence
+import app.nookdm.chat.engine.STORY_THEMES
 import app.nookdm.chat.engine.World
+import app.nookdm.chat.engine.voiceFor
 import app.nookdm.chat.engine.role
 import app.nookdm.chat.engine.span
 import app.nookdm.chat.engine.tier
@@ -307,11 +309,14 @@ fun DossierScreen(id: String) {
             Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { Avatar(f, 54.dp, ring = Color(0xFF101114)); Column(Modifier.weight(1f)) { Txt(f.shown, size = 19f, color = s.bright, weight = FontWeight.Bold, lines = 1); Txt(f.username, size = 14f, color = s.muted, lines = 1) }; Column(horizontalAlignment = Alignment.End) { Txt(Clock.theirs(f, now, true), size = 17f, color = s.bright, weight = FontWeight.Bold); Txt(Clock.theirDay(f, now), size = 13f, color = s.muted) } }
             Sec("Archetype") { Txt("**${p.id}**, ${p.age}", rich = true); Txt(p.who, size = 14f); Txt(p.voice, size = 14f, color = s.soft); Txt(p.bits, size = 14f, color = s.soft); Kv("Likes", p.likes); Kv("Dislikes", p.dislikes); Kv("Pet peeve", p.peeve); Kv("Bad take", p.take); Kv("Knows nothing of", p.gap); Meter("Openness", (1 - p.closed) * 100, s.accent) }
             Sec("Typing") { Kv("Device", DEVICE[p.fp.device]?.removePrefix("a ") ?: p.fp.device); Kv("Speed", "${f.wpm()} words a minute"); Kv("Capitals", CAPS[p.fp.caps] ?: p.fp.caps); Kv("Punctuation", (if (p.fp.dot) "ends with periods" else "no final period") + ", " + if (p.fp.apos) "uses apostrophes" else "skips apostrophes"); Kv("Fingerprint", typingNote(f)); Kv("Typo rate", "${(f.typo * 100).roundToInt()}%") }
-            Sec("Place") { Kv("Country", country.name); Kv("Native language", country.lang); Kv("Time zone", f.tz); Kv("Slang", country.note); Kv("Today", Life.holiday(f, minute)?.name ?: "") }
+            Sec("Place") { Kv("Country", country.name); Kv("Native language", country.lang); Kv("Time zone", f.tz); Kv("Voice", voiceFor(f)); Kv("Slang", country.note); Kv("Today", Life.holiday(f, minute)?.name ?: "") }
             Sec("Right now") {
                 Meter("Mood", Life.mood(f, minute), Idle); Meter("Energy", Life.energy(f, minute).toDouble(), Online)
                 Kv("Sleep", Life.sleep(f, minute).label + if (minute < f.afkUntil) ", away" else ""); Kv("Sleeps", "${Life.clock(f.bed)} to ${Life.clock(f.wake)}"); Kv("Doing", Life.busy(f, minute).ifEmpty { x.presence(f).line(minute).ifEmpty { "Nothing in particular" } }); Kv("Condition", f.cond.ifEmpty { "None" }); Kv("Under the surface", Life.offDay(f, minute) ?: "Nothing")
                 Kv("Reply", if (f.holdUntil > minute && f.awaiting) "${if (f.readHold) "Left you on read, back" else "Waiting"} around ${Clock.time(f.holdUntil)}" else if (f.awaiting) "About to answer" else "Nothing pending")
+                val each = { d: Int -> if (d == 0) "Never" else "Every $d days or so" }
+                Kv("New picture", each(u.graph.social.picDays(f))); Kv("New bio", each(u.graph.social.bioDays(f)))
+                if (s.id in STORY_THEMES) Kv("Stories", u.graph.stories.habit(f).let { if (it == .0) "Never posts any" else "On ${(it * 100).roundToInt()}% of days" })
             }
             Sec("Week, in their time") { val days = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"); Life.week(f).forEachIndexed { i, l -> Kv(days[i] + if (i == Life.day(f, minute)) " (today)" else "", l.joinToString("\n") { "${Life.clock(it.from)}–${Life.clock(it.to)} ${it.what}" }.ifEmpty { "Free" }) } }
             Sec("Trust") { val t = f.tier; val next = TIER_XP.getOrNull(t + 1); Txt("**${TIERS[t]}**", rich = true); Bar(if (next == null) 1f else (f.xp - TIER_XP[t]) / (next - TIER_XP[t]).toFloat(), s.accent); Txt((if (next != null) "${next - f.xp} points to ${TIERS[t + 1]}." else "As close as it gets.") + " Attachment: ${f.attach}.", size = 14f, color = s.soft) }

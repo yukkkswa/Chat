@@ -13,6 +13,7 @@ import app.nookdm.chat.data.Plan
 import app.nookdm.chat.data.Repo
 import app.nookdm.chat.data.SELF
 import app.nookdm.chat.data.SYS
+import app.nookdm.chat.data.Story
 import app.nookdm.chat.data.TIERS
 
 import app.nookdm.chat.net.Turn
@@ -102,6 +103,7 @@ class Prompts(private val repo: Repo) {
             append(if (b.isNotEmpty()) " You are $b right now, so you answer between things." else if (rich != null) " Right now: ${rich.verb.lowercase()} ${rich.track?.let { "\"${it.title}\" by ${it.by}" } ?: rich.name}." else " You are free right now.")
             if (ev != null) append(" ${ev.note}")
             append("\nEnergy $e of 100: ${word(e.toDouble(), listOf("running on empty, one or two words is all you have", "low, short and flat", "normal", "decent", "high, you might text twice"))}. Mood ${m.roundToInt()} of 100: ${word(m, listOf("bad, easily irritated", "off", "fine", "good", "really good"))}. Never state these, let them show.")
+            if (now - p.picAt < 3 * DAY && p.avatar.isNotEmpty() && p.picAt > p.created) append("\nYou changed your profile picture ${if (now - p.picAt < DAY) "today" else "a day or two ago"}. If they mention it, play it down.")
             Life.offDay(p, now)?.let { append("\nUnder the surface today: $it. You are noticeably quieter than usual. Do not explain it, hint at it or fish for concern. If they ask what's wrong, first brush it off once. If they ask again or are kind about it, ${if (p.tier > 1) "tell them plainly, in few words" else "say only that it's been a day"}.") }
             if (sl == Sleep.SLEEPY) append(if (now < p.wokenUntil) "\nTheir messages just woke you up. You're groggy and annoyed about it." else "\nYou're half asleep: slow, short, more typos.")
         }
@@ -119,6 +121,19 @@ class Prompts(private val repo: Repo) {
             if (own.isNotEmpty()) append("\nRecent stuff between you, mention it only if it fits:\n" + own.joinToString("\n") { "- ${it.text}" })
             if (told.isNotEmpty()) append("\nThings you heard about the person you're texting from someone else. You can let slip that you heard it, and from who:\n" + told.joinToString("\n") { "- ${repo.friend(it.a)?.name} said: ${it.text}" })
             append("\n")
+        }
+    }
+
+    /** What is up right now on both sides. Only with a look that has stories. */
+    private suspend fun storyText(p: Person, now: Long): String {
+        if (repo.settings.theme !in STORY_THEMES) return ""
+        val all = repo.liveStories(now)
+        fun ago(s: Story) = ((now - s.ts) / HOUR).let { if (it < 1) "just now" else if (it == 1L) "an hour ago" else "$it hours ago" }
+        val own = all.lastOrNull { it.author == p.id }
+        val theirs = all.lastOrNull { it.mine && p.id in it.views }
+        return buildString {
+            if (own != null) append("\nYour story, posted ${ago(own)}: ${tell(own)}. It's still up, so if they bring it up you know what it is.")
+            if (theirs != null) append("\nYou saw the story they posted ${ago(theirs)}: ${tell(theirs)}. Bring it up only if it fits.")
         }
     }
 
@@ -154,7 +169,7 @@ ${r.voice}
 Rhythm only, never reuse these: ${r.ex.joinToString(" ") { "\"$it\"" }}
 
 YOUR LIFE RIGHT NOW
-${lifeText(p, now)}
+${lifeText(p, now)}${storyText(p, now)}
 
 THE PERSON TEXTING YOU
 ${TIERS[p.tier]}. ${TIER_NOTE[p.tier]}
@@ -193,6 +208,26 @@ Write only the tags and the message text."""
     fun wrongChat(p: Person) = "(app information: you're about to text the wrong chat by accident. Send one short message clearly meant for ${repo.mutuals(p).randomOrNull()?.name ?: "someone else, like a sibling or a coworker"}, about something ordinary, then ||| and a short correction like: mb wrong chat)"
     fun gossip(l: Lore) = "(app information: you're texting first because you just heard this and have to tell someone: \"${l.text}\". Pass it on in one or two short messages in your own words, with your own take on it.)"
 
+    fun onStory(s: Story) = "(app information: you just saw their story${if (s.kind == Story.PHOTO) ", the attached photo" else ""}${if (s.text.isEmpty()) "" else ", with the words \"${s.text}\""}. You answer it, and the app shows the story above your message. One very short reaction in your own way. Don't describe what's on it.)"
+
+    fun story(p: Person, now: Long, photos: Boolean): String = """You are ${p.name}, a fictional adult of ${p.role.age}. ${p.role.who} ${p.role.bits}
+Types like this: ${typingNote(p)} ${p.role.voice}
+${lifeText(p, now)}
+
+You post one story that all your friends see for a day. It's lazy and ordinary: what you're eating, the weather, being stuck somewhere, a complaint, a half joke, something on your desk. It isn't written to anyone. No hashtags, no question to the audience, no em dashes, nothing deep.
+Return one JSON object:
+"text": the words on it, 0 to 9 words, in your way of typing
+${if (photos) "\"photo\": two to four plain English words for a stock photo search of what the picture shows. Only things, food, animals, streets, rooms or the sky, never a person. Or \"\" for a story that is only words. Use a photo about half of the time." else "\"photo\": always \"\""}"""
+
+    /** A new line for a profile, because the old one got boring. */
+    fun bio(p: Person, now: Long): String = """You are ${p.name}, a fictional adult of ${p.role.age}. ${p.role.who}
+Types like this: ${typingNote(p)} ${p.role.voice}
+${lifeText(p, now)}
+
+You're changing the bio on your chat profile. ${if (p.bio.isEmpty()) "It was empty." else "The old one was: \"${p.bio}\""}
+What a real person would write: a few words, an inside joke nobody gets, a flat statement, a vague line of your own, or something from this week. Under 70 characters. No hashtags, no "just a", no list of hobbies, no em dashes, never an explanation of who you are.
+Return one JSON object: {"bio": "..."}"""
+
     fun memory(p: Person, known: List<Memory>, log: String, now: Long): String {
         val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
         return """Below is a chat between USER and ${p.name} (FRIEND). Extract new durable things a real friend would remember for months.
@@ -227,12 +262,13 @@ Return one JSON object with exactly these string keys:
 
 Never use gamer cliches such as ShadowSlayer99, ProGamerX or DarkWolf. No shadow, dark, slayer, wolf, killer, pro, xX, or long numbers. Random seed: ${World.data.names.pick()}, ${World.data.words.getValue(p.cat).pick()}, ${Random.nextInt(9999)}. Do not reuse the seed words directly."""
 
-    suspend fun group(g: Group, speakers: List<Person>, nudge: Boolean, serious: Boolean, now: Long): String {
+    suspend fun group(g: Group, speakers: List<Person>, nudge: Boolean, serious: Boolean, now: Long, poll: Message? = null, asks: Person? = null): String {
         val all = repo.members(g)
         val ids = all.map { it.id }.toSet()
         val near = repo.lore().filter { !it.tell && it.a in ids && it.b in ids }.sortedBy { it.ts }.takeLast(3)
         val x = Random.nextDouble()
         val twist = when {
+            asks != null -> "\nTHIS TIME\n${asks.username} makes a poll for the group about something small and specific. Their object is {\"who\": \"${asks.username}\", \"poll\": {\"question\": \"...\", \"options\": [\"...\", \"...\"]}} with 2 to 5 short answers. Exactly one poll. Someone may say something about it."
             serious || speakers.size < 2 -> ""
             x < .2 -> "\nTHIS TIME\n${speakers[0].name} and ${speakers[1].name} are bickering about something small${if (near.isNotEmpty()) ", maybe: ${near.last().text}" else ""}. Nobody resolves it."
             x < .34 && !nudge -> "\nTHIS TIME\nThey are busy talking to each other and nobody answers USER's last message yet. Nobody points that out."
@@ -258,7 +294,7 @@ $RULES
 - Someone who doesn't know something about USER must not act like they do.
 $twist
 ${if (nudge) "Nobody has written for a while. One of them brings something up and maybe another answers. USER may not be there." else "Continue after the last message."}
-Return a JSON array of 1 to 5 objects in the order they are sent: {"who": username, "text": one short message}. When one answers a specific earlier message instead of the last one, add "re": the first few words of that message, copied exactly. Use "re" rarely. Only the usernames listed above."""
+Return a JSON array of 1 to 5 objects in the order they are sent: {"who": username, "text": one short message}. When one answers a specific earlier message instead of the last one, add "re": the first few words of that message, copied exactly. Use "re" rarely. Only the usernames listed above.${poll?.media?.poll?.let { v -> "\nThe poll \"${poll.media.title}\" is open: ${v.options.mapIndexed { i, o -> "${i + 1}. ${o.text}" }.joinToString(", ")}. These people haven't voted: ${speakers.filter { it.id !in v.voters }.joinToString { it.username }}. Most of them vote now: add \"vote\": the number they would really pick. \"text\" can then be left out." }.orEmpty()}"""
     }
 
     // ---------- the chat itself, as Gemini reads it ----------
@@ -269,15 +305,18 @@ Return a JSON array of 1 to 5 objects in the order they are sent: {"who": userna
             x == null -> ""
             x.type == Media.MUSIC -> "(shared the song \"${x.title}\" by ${x.by})"
             x.type == Media.LINK -> "(shared a ${x.kind} ${if (x.kind == "Reddit") "post" else if (x.kind == "SoundCloud") "track" else if (x.kind == "Pinterest") "board" else "video"}: \"${x.title}\" from ${x.by})"
+            x.type == Media.POLL -> "(made a poll \"${x.title}\": ${x.poll?.options.orEmpty().joinToString(", ") { o -> o.text + if (o.by.isEmpty()) "" else " [picked by ${o.by.joinToString { w -> voter(w, m.chatId) }}]" }})"
             x.type == Media.VOICE -> "(voice note) ${x.title}"
             x.type == Media.GIFT -> "(gifted you the profile item \"${Catalog.find(x.kind, x.title)?.name ?: "something"}\", you are wearing it now)"
             else -> "(sent a ${when (x.type) { Media.GIF -> "GIF"; Media.STICKER -> "sticker"; else -> "photo" }}${if (x.title.isEmpty()) "" else ": ${x.title}"})"
         }
     }
+    private fun voter(who: String, chatId: String) = when { repo.friend(chatId) == null -> if (who == ME) "USER" else repo.person(who)?.username ?: "someone"; who == ME -> "them"; else -> "you" }
     fun plain(m: Message): String = listOf(note(m), m.text).filter { it.isNotEmpty() }.joinToString(" ")
 
     /** [log] runs from old to new. [photo] returns the base64 JPEG of a photo stored on this phone. */
-    fun contents(chatId: String, group: Boolean, log: List<Message>, extra: String, photo: (String) -> String?): List<Turn> {
+    fun contents(chatId: String, group: Boolean, log: List<Message>, extra: String, photo: (String) -> String?, /** A photo that belongs to [extra]. */ extraPhoto: String = ""): List<Turn> {
+        fun about(id: String, whose: String) = if (id.startsWith(Story.REF)) "$whose story" else "$whose message"
         val out = ArrayList<Turn>()
         fun add(role: String, text: String, image: String? = null) {
             val last = out.lastOrNull()
@@ -292,14 +331,14 @@ Return a JSON array of 1 to 5 objects in the order they are sent: {"who": userna
             if (group) {
                 add("user", "$later${if (m.mine) "USER" else repo.person(m.sender)?.username ?: "someone"}: ${m.reply?.let { "(replying to \"${it.text.take(60)}\") " } ?: ""}${plain(m)}", img)
             } else if (m.mine) {
-                add("user", later + (m.reply?.let { "(replying to ${if (it.sender == ME) "their own" else "your"} message \"${it.text.take(80)}\") " } ?: "") + plain(m), img)
+                add("user", later + (m.reply?.let { "(replying to ${about(it.id, if (it.sender == ME) "their own" else "your")} \"${it.text.take(80)}\") " } ?: "") + plain(m), img)
             } else {
                 add("model", plain(m))
                 val mine = m.reactions.filter { ME in it.by }.joinToString("") { it.emoji }
                 if (mine.isNotEmpty()) add("user", "(reacted $mine to your message \"${m.text.take(60)}\")")
             }
         }
-        if (extra.isNotEmpty()) add("user", extra)
+        if (extra.isNotEmpty()) add("user", extra, if (extraPhoto.isEmpty()) null else photo(extraPhoto))
         if (out.firstOrNull()?.role != "user") out.add(0, Turn("user", "(chat opened)"))
         if (out.last().role != "user") out += Turn("user", "(continue the conversation naturally)")
         return out

@@ -1,7 +1,10 @@
 package app.nookdm.chat.engine
 
+import app.nookdm.chat.data.Choice
+import app.nookdm.chat.data.Media
 import app.nookdm.chat.data.Message
 import app.nookdm.chat.data.Person
+import app.nookdm.chat.data.Poll
 import app.nookdm.chat.net.withoutThoughts
 import kotlin.random.Random
 
@@ -81,14 +84,14 @@ fun slip(t: String): Pair<String, String>? {
 }
 
 // ---------- reading what Gemini wrote ----------
-data class Parsed(val react: String = "", val bubbles: List<String> = emptyList(), val vibe: Int = 0, val gn: Boolean = false, val voice: String = "", val unsend: String = "") {
-    val empty get() = react.isEmpty() && bubbles.isEmpty() && voice.isEmpty() && unsend.isEmpty()
+data class Parsed(val react: String = "", val bubbles: List<String> = emptyList(), val vibe: Int = 0, val gn: Boolean = false, val voice: String = "", val unsend: String = "", /** The number of the answer they pick in a poll, from 1. */ val vote: Int = 0, val poll: Media? = null) {
+    val empty get() = react.isEmpty() && bubbles.isEmpty() && voice.isEmpty() && unsend.isEmpty() && vote == 0 && poll == null
 }
 
 fun cleanBubble(p: Person, raw: String): String {
     val nm = listOf(p.name, p.username).joinToString("|") { Regex.escape(it) }
     var b = raw.trim().replace(Regex("^(?:$nm)\\s*:\\s*", IC), "").replace(Regex("^[-*•]\\s+"), "")
-        .replace(Regex("^\\((?:app information|you deleted|shared the song|shared a|sent a|replying to|reacted|chat opened|continue the|gifted|voice note)[^)]*\\)\\s*", IC), "")
+        .replace(Regex("^\\((?:app information|you deleted|shared the song|shared a|sent a|made a poll|voted|replying to|reacted|chat opened|continue the|gifted|voice note)[^)]*\\)\\s*", IC), "")
     b = b.replace(Regex("\\s*[—―]\\s*"), ", ").replace(Regex("\\s+–\\s+"), ", ").replace(Regex("\\*\\*(.+?)\\*\\*"), "$1").replace(Regex("^#+\\s+"), "")
     if (Regex("^[\"“][^\"“”]*[\"”]$").matches(b)) b = b.substring(1, b.length - 1)
     if (b.length < 160 && Regex("[^.]\\.$").containsMatchIn(b)) b = b.dropLast(1)
@@ -96,15 +99,24 @@ fun cleanBubble(p: Person, raw: String): String {
 }
 
 fun parseReply(p: Person, raw: String, before: Message?, now: Long, heavy: Boolean = false): Parsed {
-    var react = ""; var vibe = 0; var gn = false; var voice = ""; var unsend = ""
+    var react = ""; var vibe = 0; var gn = false; var voice = ""; var unsend = ""; var vote = 0; var poll: Media? = null
     var t = Regex("\\[\\s*REACT\\s*:?\\s*([^\\]]*)\\]", IC).replace(withoutThoughts(raw)) { m -> if (react.isEmpty()) react = Emoji.first(m.groupValues[1]); " " }
     t = Regex("\\[\\s*VIBE\\s*:?\\s*([+-]?\\d)?[^\\]]*\\]", IC).replace(t) { m -> vibe = (m.groupValues[1].toIntOrNull() ?: 0).coerceIn(-2, 2); " " }
+    t = Regex("\\[\\s*VOTE\\s*:?\\s*(\\d+)?[^\\]]*\\]", IC).replace(t) { m -> if (vote == 0) vote = m.groupValues[1].toIntOrNull() ?: 0; " " }
+    t = Regex("\\[\\s*POLL\\s*:?\\s*([^\\]]*)\\]", IC).replace(t) { m -> val l = m.groupValues[1].split('|'); if (poll == null) poll = pollOf(p, l.first(), l.drop(1), now); " ||| " }
     t = Regex("\\[\\s*GN\\s*\\]", IC).replace(t) { gn = true; " " }
     t = Regex("\\[\\s*UNSEND\\s*:?\\s*([^\\]]*)\\]", IC).replace(t) { m -> if (unsend.isEmpty()) unsend = cleanBubble(p, m.groupValues[1]); " ||| " }
     t = Regex("\\[\\s*VOICE\\s*:?\\s*([^\\]]*)\\]", IC).replace(t) { m -> if (voice.isEmpty()) voice = cleanBubble(p, m.groupValues[1]); " ||| " }
     var bubbles = t.split(Regex("\\s*\\|{3,}\\s*|\\n+")).map { cleanBubble(p, it) }.filter { it.isNotEmpty() }
     if (bubbles.size > 5) bubbles = bubbles.take(4) + bubbles.drop(4).joinToString(" ")
-    return Parsed(react, humanize(p, bubbles, before, now, heavy), vibe, gn, voice, if (unsend.isEmpty()) "" else fingerprint(p, unsend, now))
+    return Parsed(react, humanize(p, bubbles, before, now, heavy), vibe, gn, voice, if (unsend.isEmpty()) "" else fingerprint(p, unsend, now), vote, poll)
+}
+
+/** A poll in somebody's own way of typing, or null when there is nothing to choose between. */
+fun pollOf(p: Person, question: String, options: List<String>, now: Long): Media? {
+    fun own(t: String, n: Int) = cleanBubble(p, t).let { if (it.isEmpty()) "" else fingerprint(p, it, now) }.take(n)
+    val q = own(question, 160); val l = options.map { own(it, 60) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(6)
+    return if (q.isEmpty() || l.size < 2) null else Media(Media.POLL, title = q, poll = Poll(l.map { Choice(it) }))
 }
 
 // ---------- plans you mention ----------

@@ -9,13 +9,17 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Configuration
 import app.nookdm.chat.audio.CallAudio
 import app.nookdm.chat.audio.PhoneAudio
+import app.nookdm.chat.audio.PhoneSpeaker
 import app.nookdm.chat.audio.SoundPlayer
+import app.nookdm.chat.audio.Speaker
+import app.nookdm.chat.audio.VoiceNotes
 import app.nookdm.chat.backup.BackupStore
 import app.nookdm.chat.backup.WebImport
 import app.nookdm.chat.data.AuthRepository
 import app.nookdm.chat.data.Backup
 import app.nookdm.chat.data.LocalAuthRepository
 import app.nookdm.chat.data.MediaFiles
+import app.nookdm.chat.data.Message
 import app.nookdm.chat.data.NookDatabase
 import app.nookdm.chat.data.Person
 import app.nookdm.chat.data.PrefsStore
@@ -25,14 +29,17 @@ import app.nookdm.chat.engine.Emoji
 import app.nookdm.chat.engine.ON_A_CALL
 import app.nookdm.chat.engine.Signals
 import app.nookdm.chat.engine.Social
+import app.nookdm.chat.engine.Stories
 import app.nookdm.chat.engine.TestCall
 import app.nookdm.chat.engine.World
 import app.nookdm.chat.engine.voiceFor
+import app.nookdm.chat.engine.voiceStyle
 import app.nookdm.chat.net.Gemini
 import app.nookdm.chat.net.Hosts
 import app.nookdm.chat.net.Http
 import app.nookdm.chat.net.Klipy
 import app.nookdm.chat.net.Photos
+import app.nookdm.chat.net.Speech
 import app.nookdm.chat.work.Background
 import app.nookdm.chat.work.Look
 import app.nookdm.chat.work.Notifier
@@ -90,7 +97,7 @@ sealed interface Welcome {
 }
 
 /** Everything the app is made of, built once. */
-class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db: NookDatabase = NookDatabase.open(app), prefsFile: String = "nook") : Signals {
+class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db: NookDatabase = NookDatabase.open(app), prefsFile: String = "nook", speaker: Speaker = PhoneSpeaker(app)) : Signals {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     /** One thread for everything friends do, so they never trip over each other. */
     private val life = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
@@ -107,9 +114,11 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
     val notifier = Notifier(app)
     val engine = ChatEngine(repo, gemini, files, this, life)
     val social = Social(repo, gemini, photos, engine, this)
+    val stories = Stories(repo, gemini, photos, engine)
+    val voices = VoiceNotes(Speech(http, hosts) { repo.keys.value }, app.cacheDir.resolve("voice"), speaker, scope)
     val backup = BackupStore(app, repo, files, scope)
     /** Swap this for a server backed one and the screens stay as they are. */
-    val auth: AuthRepository = LocalAuthRepository(repo, scope) { engine.stopAll(); notifier.clearAll(); endCall(); onScreen = null; openChat = null; viewing.value = null }
+    val auth: AuthRepository = LocalAuthRepository(repo, scope) { engine.stopAll(); notifier.clearAll(); endCall(); voices.stop(); onScreen = null; openChat = null; viewing.value = null }
     val welcome = MutableStateFlow<Welcome>(Welcome.Checking)
     val banners = MutableSharedFlow<Banner>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -145,7 +154,7 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
         foreground = false
         openChat = null
         // The microphone never stays on behind your back.
-        endCall()
+        endCall(); voices.stop()
         ticker?.cancel()
         scope.launch { withContext(life.coroutineContext.minusKey(Job)) { social.boost() }; backup.write(); scheduleNext() }
     }
@@ -183,7 +192,7 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
 
     suspend fun eraseAll() {
         engine.stopAll()
-        repo.eraseAll(); files.clear(); notifier.clearAll()
+        repo.eraseAll(); files.clear(); voices.clear(); notifier.clearAll()
     }
 
     // ---------- the world, open or closed ----------
@@ -196,6 +205,7 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
             social.settleRequests()
             social.rotate()
             engine.sweep(wait)
+            stories.sweep(wait)
             social.rollLore()
         }
     }
@@ -217,9 +227,16 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
 
     suspend fun testCall(id: String, audio: CallAudio = PhoneAudio(app)): TestCall? {
         val p = repo.friend(id) ?: return null
-        endCall()
+        endCall(); voices.stop()
         val system = engine.prompts.system(p, System.currentTimeMillis()) + "\n\n" + ON_A_CALL
         return TestCall(http.client, hosts, repo.keys.value.gemini, audio, voiceFor(p), system).also { call = it; it.start() }
+    }
+
+    /** Plays a voice note, or pauses it. */
+    fun playVoice(m: Message, fail: (String) -> Unit) {
+        val words = m.media?.title ?: return
+        val p = repo.person(m.sender) ?: return fail("They aren't here any more, so nobody can read this one out")
+        voices.toggle(m.id, words, voiceFor(p), voiceStyle(p, m.ts), fail)
     }
 
     fun endCall() { call?.hangUp(); call = null }

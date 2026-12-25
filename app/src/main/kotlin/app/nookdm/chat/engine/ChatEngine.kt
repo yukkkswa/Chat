@@ -18,11 +18,13 @@ import app.nookdm.chat.data.Reply
 import app.nookdm.chat.data.Repo
 import app.nookdm.chat.data.SELF
 import app.nookdm.chat.data.SYS
+import app.nookdm.chat.data.Story
 import app.nookdm.chat.data.VAULT
 import app.nookdm.chat.data.newId
 import app.nookdm.chat.net.ApiError
 import app.nookdm.chat.net.Gemini
 import app.nookdm.chat.net.at
+import app.nookdm.chat.net.int
 import app.nookdm.chat.net.items
 import app.nookdm.chat.net.looseJson
 import app.nookdm.chat.net.str
@@ -48,6 +50,7 @@ import kotlinx.serialization.json.JsonArray
 
 const val MAX_MEMORIES = 14
 private const val VOICE_NOTE = "Send this reply as a voice note. Write only [VOICE: what you say], one to three casual spoken sentences with natural filler words."
+private const val POLL_LINE = "You're making a poll in this chat. Write it once as [POLL: the question | first answer | second answer | maybe a third], short and in your own way of typing, about something small and specific from your day or this chat. The app shows it as a poll. Write nothing else, or one very short line after it."
 private const val SONG_LINE = "You're sending them the song you have on. Write at most one very short line to go with it."
 
 /** What a chat is doing right now. [typing] is everyone whose dots are showing, in the order they started. */
@@ -66,7 +69,7 @@ interface Signals {
 fun previewOf(m: Message): String = when {
     m.deleted -> "Message deleted"
     m.text.isNotEmpty() -> m.text
-    else -> when (m.media?.type) { Media.GIF -> "GIF"; Media.STICKER -> "Sticker"; Media.IMAGE -> "Photo"; Media.VOICE -> "Voice message"; Media.GIFT -> "Sent a gift"; Media.MUSIC -> "Shared a song"; Media.LINK -> m.media.title; else -> "" }
+    else -> when (m.media?.type) { Media.GIF -> "GIF"; Media.STICKER -> "Sticker"; Media.IMAGE -> "Photo"; Media.VOICE -> "Voice message"; Media.GIFT -> "Sent a gift"; Media.MUSIC -> "Shared a song"; Media.LINK -> m.media.title; Media.POLL -> "Poll: ${m.media.title}"; else -> "" }
 }
 
 /**
@@ -291,7 +294,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     }
 
     // ---------- one small human thing per reply ----------
-    private class Moment(val text: String = "", val afk: String = "", val song: Boolean = false, val link: Share? = null, /** The message of yours their first bubble answers. */ val quote: Message? = null, val slip: Boolean = false)
+    private class Moment(val text: String = "", val afk: String = "", val song: Boolean = false, val link: Share? = null, /** The message of yours their first bubble answers. */ val quote: Message? = null, val slip: Boolean = false, val poll: Boolean = false, /** The story of yours they answer. */ val story: Story? = null)
     private fun short(m: Message) = prompts.plain(m).take(90)
 
     private fun linkMoment(p: Person): Moment {
@@ -334,6 +337,10 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         if (p.back.isNotEmpty()) { repo.editPerson(p.id) { it.copy(back = "") }; return Moment(p.back, quote = lastMine(log).lastOrNull()?.takeIf { it.text.isNotEmpty() && now - it.ts > 10 * MINUTE && chance(.35) }) }
         if (nudge) return Moment()
         if (serious(log)) return Moment("They said something that matters. Don't joke it away and don't give a speech. Short and sincere, in your own way.")
+        log.takeLast(10).lastOrNull { it.media?.type == Media.POLL && !it.deleted && it.sender != p.id && p.id !in it.media.poll?.voters.orEmpty() }?.let { m ->
+            val v = m.media?.poll ?: return@let
+            return Moment("There's a poll here you haven't voted in: \"${m.media.title}\" ${v.options.mapIndexed { i, o -> "${i + 1}. ${o.text}" }.joinToString(", ")}. Pick what you would really pick and put [VOTE:number] at the start. After it, one very short comment, or nothing at all.")
+        }
         val mine = lastMine(log)
         val said = mine.joinToString("\n") { it.text }
         val sleep = Life.sleep(p, now)
@@ -369,6 +376,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 known && x > .965 -> VOICE_NOTE
                 known && x > .94 -> return Moment(SONG_LINE, song = true)
                 known && x > .925 -> return linkMoment(p)
+                known && x > .917 && pollsIn(repo.settings.theme, false) -> return Moment(POLL_LINE, poll = true)
                 x > .905 -> "You type something, send it and delete it straight away. Put the deleted message first as [UNSEND: the message], then |||, then what you say instead. Don't mention that you deleted something."
                 x > .885 -> "Start asking them something, then drop it, like: wait nvm forget i asked. Don't say what it was."
                 x > .85 -> "Be confidently wrong about one small detail of what they're talking about. Don't hint that it might be wrong."
@@ -389,7 +397,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         val texting = nudge.isNotEmpty()
         try {
             val moment = forced ?: if (texting && p.tier > 0 && p.greeted && plan == null && chance(.09)) linkMoment(p) else rollMoment(p, log, texting)
-            val raw = waiting(id, listOf(id), if (texting) 0.0 else between(400.0, 1600.0)) { gemini.ask(prompts.system(repo.friend(id) ?: p, now(), moment.text), prompts.contents(id, false, log, nudge, files::base64)) }
+            val raw = waiting(id, listOf(id), if (texting) 0.0 else between(400.0, 1600.0)) { gemini.ask(prompts.system(repo.friend(id) ?: p, now(), moment.text), prompts.contents(id, false, log, nudge, files::base64, moment.story?.url.orEmpty())) }
             val r = parseReply(p, raw, log.lastOrNull { it.sender == id }, now(), heavy(log))
             if (r.empty) throw ApiError("empty", "No reply came through.")
             if (plan != null) repo.dropPlan(plan)
@@ -432,11 +440,72 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 Force.SONG -> run(id, first, null, Moment(SONG_LINE, song = true))
                 Force.LINK -> run(id, first, null, linkMoment(p))
                 Force.EDIT -> run(id, first, null, Moment(slip = true))
+                Force.POLL -> if (pollsIn(repo.settings.theme, false)) run(id, first, null, Moment(POLL_LINE, poll = true)) else repo.groups.value.values.firstOrNull { id in it.members }?.let { runGroup(it.id, true, p) }
+                Force.STORY, Force.LOOK -> {} // Not something they write in a chat. Stories and Social do these.
                 Force.GOSSIP -> run(id, lore?.let { prompts.gossip(it) } ?: first, null, Moment())
             }
             repo.editPerson(id) { it.copy(greeted = true) }
         }
         s.job?.join()
+    }
+
+    // ---------- stories ----------
+    /** A friend likes your story. Signal sends that as a message, Telegram only shows it on the story. */
+    suspend fun likeStory(id: String, s: Story, emoji: String) {
+        repo.editStory(s.id) { if (it.likes.any { l -> id in l.by }) it else it.like(id, emoji) }
+        val p = repo.friend(id) ?: return
+        if (repo.settings.theme == "signal" && !p.awaiting && slot(id).job?.isActive != true) receive(id, p, emoji, reply = Reply(Story.REF + s.id, ME, storyLine(s)))
+    }
+
+    /** A friend writes to you about your story. */
+    fun answerStory(id: String, s: Story): Job = scope.launch {
+        val p = repo.friend(id) ?: return@launch
+        val slot = slot(id)
+        if (p.awaiting || !p.greeted || slot.job?.isActive == true || repo.keys.value.gemini.isBlank()) return@launch
+        val job = scope.launch { run(id, prompts.onStory(s), null, Moment(story = s)) }
+        slot.job = job
+        job.join()
+    }
+
+    // ---------- polls ----------
+    /** You pick an answer, or take it back. When a friend made the poll they may have something to say about it. */
+    fun vote(messageId: String, option: Int): Job = scope.launch {
+        var m: Message? = null
+        repo.editMessage(messageId) { old -> old.copy(media = old.media?.let { it.copy(poll = it.poll?.toggle(ME, option)) }).also { m = it } }
+        val x = m ?: return@launch
+        val p = repo.friend(x.chatId) ?: return@launch
+        val s = slot(p.id)
+        if (x.sender != p.id || ME !in x.media?.poll?.voters.orEmpty() || p.blocked || p.awaiting || s.job?.isActive == true || Life.sleep(p, now()) == Sleep.ASLEEP || repo.keys.value.gemini.isBlank() || !chance(.6)) return@launch
+        s.job = scope.launch {
+            pause(between(4000.0, 14000.0))
+            val picked = repo.db.messages().get(messageId)?.media?.poll?.options?.filter { ME in it.by }?.joinToString { it.text }.orEmpty()
+            if (picked.isNotEmpty()) run(p.id, "(app information: they just voted \"$picked\" in your poll \"${x.media?.title}\". React in a few words, or make fun of their pick.)", null, Moment())
+        }
+    }
+
+    /** A friend votes once and leaves it at that. */
+    private suspend fun cast(messageId: String, who: String, option: Int) = repo.editMessage(messageId) { m ->
+        val v = m.media?.poll
+        if (v == null || m.deleted || option !in v.options.indices || who in v.voters) m else m.copy(media = m.media.copy(poll = v.toggle(who, option)))
+    }
+
+    /** Whoever didn't vote while writing does it later, when they come across the poll. Some never do. */
+    private suspend fun tally() {
+        val now = now()
+        for (m in repo.polls(now - 2 * DAY)) {
+            val v = m.media?.poll ?: continue
+            val c = repo.chat(m.chatId) ?: continue
+            if (c is Person && c.awaiting) continue // they vote in their answer
+            for (p in if (c is Group) repo.members(c) else listOf(c as Person)) {
+                val h = hash(m.id + p.id)
+                if (p.blocked || p.id in v.voters || h > .9) continue
+                if (now < m.ts + ((15_000 + h * h * 3 * HOUR) * pace * Dev.pace).toLong() || Life.sleep(p, now) == Sleep.ASLEEP) continue
+                // Popular answers get more votes, like they do in any group.
+                val pool = v.options.indices.flatMap { i -> List(1 + v.options[i].by.size) { i } }
+                cast(m.id, p.id, pool.pick(hash(p.id + m.id + "pick")))
+                if (signals.openChat == m.chatId) signals.sound("react")
+            }
+        }
     }
 
     private fun afk(kind: String) = Moment(when (kind) { "battery" -> "Your phone is about to die. Send only a few words about it, like: hold on 2%"; "wifi" -> "Your internet is cutting out. Send only a few words about it."; else -> "You have to step away right now (${listOf("food is ready", "someone is calling", "someone is at the door", "a quick errand", "laundry").pick()}). Send only two to four words about it, like: brb eating" }, afk = kind)
@@ -500,6 +569,11 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             typing(id, id); pause(between(2500.0, 5000.0)); quiet(id)
             receive(id, p, "", Media(Media.VOICE, title = r.voice, w = (r.voice.split(Regex("\\s+")).size / 2.5).roundToInt().coerceIn(2, 90)))
         }
+        if (r.vote > 0) recent(id, 14).lastOrNull { it.media?.type == Media.POLL && p.id !in it.media.poll?.voters.orEmpty() }?.let { m -> cast(m.id, p.id, r.vote - 1); signals.sound("react"); if (r.bubbles.isNotEmpty()) pause(between(500.0, 1500.0)) }
+        if (r.poll != null && moment.poll) {
+            typing(id, id); pause(between(2500.0, 6000.0)); quiet(id)
+            receive(id, p, "", r.poll)
+        }
         if (r.unsend.isNotEmpty() && !heavy) {
             typeOut(id, p, r.unsend, heavy, false)
             val m = receive(id, p, r.unsend); pause(between(1300.0, 3200.0)); if (m != null) unsend(m.id); pause(between(500.0, 1500.0))
@@ -509,7 +583,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             receive(id, p, "", Media(Media.MUSIC, title = t.title, by = t.by, w = World.trackSeconds(t))); pause(700.0)
         }
         moment.link?.let { l -> receive(id, p, "", Media(Media.LINK, title = l.title, by = l.by, kind = l.kind, w = l.w)); pause(between(600.0, 1500.0)) }
-        val quote = moment.quote?.let { Reply(it.id, it.sender, previewOf(it).take(160)) }
+        val quote = moment.quote?.let { Reply(it.id, it.sender, previewOf(it).take(160)) } ?: moment.story?.let { Reply(Story.REF + it.id, ME, storyLine(it)) }
         for ((i, b) in r.bubbles.withIndex()) {
             if (repo.friend(id)?.blocked != false) break
             if (!sayBubble(id, p, b, heavy, false, if (i == 0) quote else null, slip = moment.slip && i == 0)) break
@@ -556,7 +630,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     }
 
     // ---------- group chats: one call writes the round, delivery takes turns ----------
-    private suspend fun runGroup(id: String, nudge: Boolean): Boolean {
+    private suspend fun runGroup(id: String, nudge: Boolean, host: Person? = null): Boolean {
         val g = repo.group(id) ?: return false
         val log = recent(id)
         val s = slot(id)
@@ -567,16 +641,20 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             if (up.isEmpty()) { if (!nudge) repo.editChat(id, holdUntil = max(holdFor(g, log, now), now + 5 * MINUTE)); return false }
             val last = log.lastOrNull()?.text?.lowercase() ?: ""
             val named = up.filter { p -> p.username in last || p.shown.trim().length > 2 && Regex("(^|\\W)${Regex.escape(p.shown.trim().lowercase())}($|\\W)").containsMatchIn(last) }
-            val speakers = (named + up).distinct().take(max(named.size, 1 + Random.nextInt(min(4, up.size))))
-            val raw = waiting(id, speakers.take(1 + Random.nextInt(3)).map { it.id }, between(800.0, 2500.0)) { gemini.ask(prompts.group(g, speakers, nudge, !nudge && serious(log), now), prompts.contents(id, true, log, if (nudge) "(app information: the chat has been quiet)" else "", files::base64), json = true) }
+            val speakers = (listOfNotNull(host) + named + up).distinct().take(max(named.size, 1 + Random.nextInt(min(4, up.size))))
+            val open = log.takeLast(12).lastOrNull { it.media?.type == Media.POLL && !it.deleted }?.takeIf { m -> speakers.any { it.id !in m.media?.poll?.voters.orEmpty() } }
+            val asks = host ?: speakers.first().takeIf { open == null && !heavy && it.tier > 0 && chance(if (nudge) .12 else .02) }
+            val raw = waiting(id, speakers.take(1 + Random.nextInt(3)).map { it.id }, between(800.0, 2500.0)) { gemini.ask(prompts.group(g, speakers, nudge, !nudge && serious(log), now, open, asks), prompts.contents(id, true, log, if (nudge) "(app information: the chat has been quiet)" else "", files::base64), json = true) }
             val j = looseJson(raw)
             val lines = ((j as? JsonArray) ?: j.at("messages").items()).mapNotNull { x ->
                 val who = x.at("who").str().removePrefix("@").lowercase()
                 val p = speakers.find { it.username == who || it.name.lowercase() == who } ?: return@mapNotNull null
                 val t = fingerprint(p, cleanBubble(p, x.at("text").str().take(600).replace(Regex("\\[[A-Z]+:?[^\\]]*\\]"), "").replace(Regex("\\|{3,}"), " ")), now)
-                if (t.isEmpty()) return@mapNotNull null
+                val vote = if (open == null) 0 else x.at("vote").int() ?: 0
+                val poll = if (asks?.id != p.id) null else x.at("poll").let { v -> pollOf(p, v.at("question").str(), v.at("options").items().map { it.str() }, now) }
+                if (t.isEmpty() && vote == 0 && poll == null) return@mapNotNull null
                 val re = x.at("re").str().trim().trimEnd('.', '…').take(40).lowercase()
-                Line(p, t, if (re.length < 3) null else log.dropLast(1).lastOrNull { !it.deleted && it.sender != p.id && it.text.lowercase().startsWith(re) }?.let { Reply(it.id, it.sender, previewOf(it).take(160)) })
+                Line(p, t, if (re.length < 3) null else log.dropLast(1).lastOrNull { !it.deleted && it.sender != p.id && it.text.lowercase().startsWith(re) }?.let { Reply(it.id, it.sender, previewOf(it).take(160)) }, vote, poll)
             }.take(6)
             if (lines.isEmpty()) throw ApiError("empty", "No reply came through.")
             s.errorAt = 0
@@ -592,7 +670,9 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                     val head = if (since > 0) (now() - since).toDouble().coerceAtMost(8000.0) else 0.0
                     early?.cancel(); early = null; since = 0
                     if (next != null) early = launch { pause(between(500.0, 2500.0)); since = now(); typing(id, next.id) }
-                    if (!sayBubble(id, p, l.text, heavy, true, l.reply, head)) break
+                    if (l.vote > 0 && open != null) { cast(open.id, p.id, l.vote - 1); signals.sound("react") }
+                    if (l.poll != null) { typeOut(id, p, l.poll.title, heavy, true); if (receive(id, p, "", l.poll) == null) break }
+                    if (l.text.isNotEmpty() && !sayBubble(id, p, l.text, heavy, true, l.reply, head)) break
                     repo.editPerson(p.id) { it.copy(onlineUntil = now() + 6 * MINUTE) }
                     if (s.again) break // you spoke, so the room reacts to that instead
                     if (i < lines.size - 1) pause(if (lines[i + 1].who.id == p.id) between(200.0, 600.0) else between(900.0, 3200.0))
@@ -607,7 +687,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         } catch (e: CancellationException) { quiet(id); throw e }
         catch (e: Exception) { failed(id, e, nudge); return false }
     }
-    private class Line(val who: Person, val text: String, val reply: Reply?)
+    private class Line(val who: Person, val text: String, val reply: Reply?, val vote: Int, val poll: Media?)
 
     // ---------- the hidden memory vault ----------
     private suspend fun learn(id: String) {
@@ -686,6 +766,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             if (wait) jobs.joinAll()
         }
         checkPings()
+        tally()
         if (wait) { slots.values.mapNotNull { it.job }.filter { it.isActive }.joinAll(); learning?.join() }
     }
 

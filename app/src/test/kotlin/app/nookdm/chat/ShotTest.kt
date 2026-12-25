@@ -5,7 +5,8 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import app.nookdm.chat.data.NewAccount
+import app.nookdm.chat.audio.*
+import app.nookdm.chat.data.*
 import app.nookdm.chat.engine.Call
 import app.nookdm.chat.engine.Catalog
 import app.nookdm.chat.engine.Dev
@@ -54,7 +55,31 @@ abstract class Shots(private val theme: String) {
         start()
         go { closeAll() }; shot("1home"); go { open("maya") }; shot("2chat"); go { back(); open("gc") }; shot("3group"); go { back(); profile("maya") }; shot("4profile"); go { home(); go(Ui.YOU) }; shot("5settings"); go { go(Ui.STORE) }; shot("6store")
         go { home(); open("gc") }; dots("gc", "maya", "theo"); shot("3typing"); dots("gc"); go { home() }; runBlocking { graph.banners.emit(Banner("maya", graph.repo.friend("maya"), "Maya", "ok watch this")) }; shot("3banner"); go { home(); open("maya", "m2") }; shot("2jump"); go { home() }
-        more()
+        news(); more()
+    }
+    /** Pretends the voice note is half way, without asking Gemini. */
+    @Suppress("UNCHECKED_CAST") private fun playing(p: Playing? = Playing("m8", Playback.PLAYING, 5200, 11_000)) {
+        fun state(n: String) = graph.voices.javaClass.getDeclaredField(n).apply { isAccessible = true }.get(graph.voices) as MutableStateFlow<Any?>
+        state("_clips").value = mapOf("m8" to Clip(11_000, FloatArray(40) { i -> .2f + (i * 7 % 9) / 11f })); state("_now").value = p
+    }
+
+    /** Polls, a voice note that is playing, and stories where the theme has them. */
+    private fun news() {
+        val now = System.currentTimeMillis(); val v = listOf("maya", "theo")
+        runBlocking {
+            graph.repo.addMessage(Message("p1", "gc", "theo", "", now - 50_000, Media(Media.POLL, title = "where are we eating friday", poll = Poll(listOf(Choice("that noodle place", v), Choice("pizza", listOf("rin")), Choice("someone cooks"))))))
+            graph.repo.addMessage(Message("p2", "gc", ME, "", now - 40_000, Media(Media.POLL, title = "Which day works?", poll = Poll(listOf(Choice("Friday", listOf("theo", ME)), Choice("Saturday", listOf("maya", ME)), Choice("Sunday")), true))))
+        }
+        go { closeAll(); home(); open("gc") }; shot("n1polls"); go { show(Sheet.Votes("p2")) }; shot("n2votes"); go { closeAll(); show(Sheet.NewPoll {}) }; shot("n3newpoll"); go { closeAll(); home() }
+        playing(); go { open("maya", "m8") }; shot("n0voice"); playing(null); go { home() }
+        if (theme == "discord") return
+        runBlocking {
+            graph.repo.addStory(Story("s1", "theo", text = "why is it so loud here", hue = 1, ts = now - HOUR)); graph.repo.addStory(Story("s2", "maya", Story.SONG, "Midnight City", by = "M83", hue = 2, ts = now - 2 * HOUR)); graph.repo.addStory(Story("s3", "jonah", text = "long day", hue = 3, ts = now - 5 * HOUR, seen = true))
+        }
+        go { go(if (theme == "signal") Ui.STORIES else Ui.HOME) }; shot("n4stories"); go { story("theo") }; shot("n5viewer"); go { closeAll(); show(Sheet.NewStory) }; shot("n6newstory"); go { closeAll() }
+        runBlocking { graph.repo.addStory(Story("s4", ME, text = "finally weekend", hue = 4, ts = now - HOUR, seen = true, views = v, likes = listOf(Reaction("❤️", listOf("maya"))))) }
+        go { story(ME) }; shot("n7mine"); go { closeAll(); open("theo") }
+        runBlocking { graph.repo.addMessage(Message("q1", "theo", "theo", "same", now, reply = Reply(Story.REF + "s4", ME, "finally weekend"))) }; shot("n8quote"); go { home() }
     }
     open fun more() {}
     /** Puts dots in a chat without asking Gemini. */

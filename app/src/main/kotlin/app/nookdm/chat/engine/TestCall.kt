@@ -26,6 +26,14 @@ fun voiceFor(p: Person): String {
     return from[p.id.hashCode().absoluteValue % from.size]
 }
 
+/** How a voice note should sound, for the model that reads it out. */
+fun voiceStyle(p: Person, ts: Long): String {
+    val m = Life.mood(p, ts); val e = Life.energy(p, ts)
+    val feel = if (m < 35) "annoyed and flat" else if (m < 50) "a bit off" else if (m > 78) "in a good mood, close to laughing" else "relaxed"
+    val pace = if (Life.sleep(p, ts) == Sleep.SLEEPY || e < 35) "tired, low and slow, a little mumbled" else if (e > 75) "quick and awake" else "unhurried"
+    return "A real person recording a casual voice message for a friend on their phone, not an announcer. $feel, $pace. An everyday accent from ${p.country}. Natural pauses and filler words."
+}
+
 const val ON_A_CALL = """RIGHT NOW THIS IS A VOICE CALL, NOT TEXT
 You picked up and you're talking out loud. Everything above about who you are and how you act still holds, but the rules about typing don't.
 Talk like a tired or busy or bored real person on the phone: short turns, pauses, "uh", "wait what", trailing off. Never read out punctuation, tags, emoji or "|||". Don't offer help and don't keep the call going for its own sake."""

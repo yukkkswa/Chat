@@ -84,7 +84,11 @@ fun DevPage() {
     if (f != null) {
         Label("One friend")
         Pad { Pick("Who", f.shown) { x.friends.map { p -> Option(if (p.id == f.id) Ic.check else Ic.face, p.shown) { who = p.id } } } }
-        Chips { for (e in Force.entries) Chip(e.label) { if (f.blocked) u.say("${f.shown} is blocked") else { g.engine.force(f.id, e); u.say("${f.shown}: ${e.label}") } } }
+        Chips { for (e in Force.entries) Chip(e.label) { if (f.blocked) u.say("${f.shown} is blocked")
+            else if (e == Force.STORY) act { if (g.stories.force(f.id)) "${f.shown} posted a story" else "Discord has no stories. Try this in Signal or Telegram" }
+            else if (e == Force.LOOK) act { g.social.forceLook(f.id) }
+            else if (e == Force.POLL && x.settings.theme != "discord" && x.groups.values.none { f.id in it.members }) u.say("In this theme polls need a group with ${f.shown} in it")
+            else { g.engine.force(f.id, e); u.say("${f.shown}: ${e.label}") } } }
         val tier = tierOf(f.xp)
         fun move(by: Int) = act { val t = (tier + by).coerceIn(0, TIERS.lastIndex); g.repo.editPerson(f.id) { it.copy(xp = TIER_XP[t]) }; "${f.shown}: ${TIERS[t]}" }
         Card { Item(Ic.users, "Relationship", "${TIERS[tier]}, ${f.xp} points") { Btn("Down", tone = Tone.SOFT, small = true, enabled = tier > 0) { move(-1) }; Btn("Up", tone = Tone.SOFT, small = true, enabled = tier < TIERS.lastIndex) { move(1) } } }
