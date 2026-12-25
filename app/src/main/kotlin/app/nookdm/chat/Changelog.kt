@@ -2,6 +2,20 @@ package app.nookdm.chat
 
 /** What's New. Opens once after every update, so each versionName in app/build.gradle.kts needs an entry here. */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "3.1.0" to listOf(
+        "Three themes, done properly: Discord, Signal and Telegram were rebuilt down to the spacing, ticks and composers. The other four are gone, and anyone who used one starts in Discord",
+        "Accounts: sign up with an email and password, switch between accounts and give each one its own friends and chats. The chats you already have can move into your first account. Accounts live on this phone, not on a server",
+        "Swipe to reply always glides back now, however you let go, with a small tick when it's far enough",
+        "Friends no longer type forever and then time out. Slow models get a time limit, Flash-Lite steps in when needed, and thinking never ends up in a message",
+        "Friends have names like real people do",
+        "Friends quote older messages when they answer them. Tap the quote to jump there",
+        "Now and then a friend sends a link card for a video or a song. They're made up, so there's nothing behind them",
+        "Messages go from sent to delivered to read at their own pace, slower when someone's phone is dying or they're asleep",
+        "Group chats show who is typing, also when several people are",
+        "A line marks what's new since you last looked, and a button takes you back to the bottom",
+        "Statuses change through the day, and people who left you on read sometimes say why",
+        "Friends fix their typos in place, with a quieter edited mark",
+    ),
     "3.0.0" to listOf(
         "Nook is now a real Android app, rebuilt from the ground up. It starts faster, scrolls smoothly and works in the background",
         "Friends text you while the app is closed, on their own schedule",

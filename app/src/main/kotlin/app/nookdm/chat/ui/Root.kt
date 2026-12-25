@@ -17,21 +17,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,7 +37,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,8 +51,6 @@ import app.nookdm.chat.Banner
 import app.nookdm.chat.BuildConfig
 import app.nookdm.chat.Graph
 import app.nookdm.chat.Welcome
-import app.nookdm.chat.data.Backup
-import app.nookdm.chat.data.Relation
 import app.nookdm.chat.work.Notifier
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -65,23 +60,33 @@ import kotlinx.coroutines.flow.StateFlow
 fun NookRoot(graph: Graph, link: StateFlow<String>, onUi: (Ui) -> Unit = {}, onLink: () -> Unit) {
     val model: AppModel = viewModel { AppModel(graph) }
     val snap by model.snap.collectAsStateWithLifecycle()
+    val welcome by graph.welcome.collectAsStateWithLifecycle()
+    // Each account gets its own screens, so nothing of the last one is left open.
+    key(snap.device.session) { World(model, snap, welcome, link, onUi, onLink) }
+}
+
+@Composable
+private fun World(model: AppModel, snap: Snap, welcome: Welcome, link: StateFlow<String>, onUi: (Ui) -> Unit, onLink: () -> Unit) {
+    val graph = model.graph
     val nav = rememberNavController(); val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(snap)
     val u = remember(nav, model) { Ui(model, nav, scope) { current.settings.theme != "discord" } }
     LaunchedEffect(u) { onUi(u) }
-    val skin = remember(snap.settings.theme) { Skins.of(snap.settings.theme) }
-    val welcome by graph.welcome.collectAsStateWithLifecycle()
+    val inside = snap.device.session != null
+    val theme = if (inside) snap.settings.theme else snap.device.theme
+    val skin = remember(theme) { Skins.of(theme) }
     CompositionLocalProvider(LocalSnap provides snap, LocalUi provides u) {
         NookTheme(skin, snap.settings.motion) {
             Box(Modifier.fillMaxSize().background(skin.deep)) {
                 val w = welcome
-                if (w is Welcome.Offer) WelcomeScreen(w.found)
+                if (w is Welcome.Offer) AuthFlow(w)
+                else if (w == Welcome.Done && snap.loaded && !inside) AuthFlow(null)
                 else if (w == Welcome.Done && snap.loaded) {
                     val asked by link.collectAsStateWithLifecycle()
                     Pages(nav, u)
                     // Waits for the graph above to be in place.
                     LaunchedEffect(asked) { if (asked.isEmpty()) return@LaunchedEffect; if (asked == Notifier.FRIENDS) u.go(Ui.FRIENDS) else if (graph.repo.chat(asked) != null) { u.open(asked) } else u.home(); onLink() }
-                    LaunchedEffect(Unit) { if (graph.repo.prefs.value.lastSeenVersion != BuildConfig.VERSION_NAME) { u.show(Sheet.WhatsNew); u.model.run { graph.repo.editPrefs { it.copy(lastSeenVersion = BuildConfig.VERSION_NAME) } } } }
+                    LaunchedEffect(Unit) { if (graph.repo.device.value.lastSeenVersion != BuildConfig.VERSION_NAME) { u.show(Sheet.WhatsNew); u.model.run { graph.repo.editDevice { it.copy(lastSeenVersion = BuildConfig.VERSION_NAME) } } } }
                     SheetHost()
                     BannerHost()
                 }
@@ -108,26 +113,6 @@ private fun Pages(nav: androidx.navigation.NavHostController, u: Ui) {
     }
 }
 
-/** The first launch, and the first one after a reinstall. */
-@Composable
-fun WelcomeScreen(found: Backup?) {
-    val s = skin; val u = ui; val g = u.graph
-    var busy by remember { mutableStateOf(false) }
-    fun bring(b: Backup) { busy = true; u.model.run { g.restore(b) } }
-    val pick = rememberPickBackup { bring(it) }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(28.dp), Arrangement.Bottom, Alignment.CenterHorizontally) {
-        Spacer(Modifier.weight(1f)); Twemoji("👋", 86.dp, true); Spacer(Modifier.height(24.dp))
-        Txt("Welcome to Nook", size = 31f, color = s.bright, weight = FontWeight.ExtraBold, align = TextAlign.Center)
-        Txt(if (found != null) "There's a backup on this phone with ${count(found.people.count { it.relation == Relation.FRIEND }, "friend")} and ${count(found.messages.size, "message")}." else "If you had Nook before, bring everything back from **nook-backup.json** in Documents/Nook. If there are several, pick the newest.", Modifier.padding(top = 10.dp).widthIn(max = 340.dp), 16f, s.soft, align = TextAlign.Center, rich = true)
-        Spacer(Modifier.weight(1f))
-        Column(Modifier.widthIn(max = 420.dp), Arrangement.spacedBy(10.dp)) {
-            if (found != null) Btn(if (busy) "Restoring..." else "Restore my chats", Modifier.fillMaxWidth(), enabled = !busy) { bring(found) }
-            Btn("Start fresh", Modifier.fillMaxWidth(), if (found != null) Tone.SOFT else Tone.MAIN, enabled = !busy) { busy = true; u.model.run { g.startFresh() } }
-            Btn("Choose a backup file", Modifier.fillMaxWidth(), Tone.SOFT, Ic.up, enabled = !busy) { pick() }
-        }
-    }
-}
-
 /** A message from a chat you aren't in slides down from the top. */
 @Composable
 private fun BannerHost() {
@@ -137,7 +122,7 @@ private fun BannerHost() {
     LaunchedEffect(last) { if (last != null) { delay(4200); on = false } }
     AnimatedVisibility(on && last != null, Modifier.fillMaxWidth(), enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
         val b = last ?: return@AnimatedVisibility
-        Row(Modifier.statusBarsPadding().padding(10.dp).shadow(12.dp, RoundedCornerShape(18.dp)).background(s.card).clickable { on = false; if (b.chatId.isEmpty()) u.go(Ui.FRIENDS) else u.open(b.chatId) }.fillMaxWidth().padding(13.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Row(Modifier.statusBarsPadding().padding(10.dp).shadow(12.dp, RoundedCornerShape(18.dp)).background(s.sheet).clickable { on = false; if (b.chatId.isEmpty()) u.go(Ui.FRIENDS) else u.open(b.chatId) }.fillMaxWidth().padding(13.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Avatar(b.person, 40.dp, deco = false, ring = s.card); Column(Modifier.weight(1f)) { Txt(b.title, size = 15.5f, color = s.bright, weight = FontWeight.Bold, lines = 1); Txt(b.text, size = 14.5f, color = s.soft, lines = 2) }
         }
     }

@@ -36,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nookdm.chat.data.Chat
@@ -90,6 +92,7 @@ import app.nookdm.chat.engine.local
 import app.nookdm.chat.graph
 import coil3.compose.AsyncImage
 import java.time.Instant
+import kotlinx.coroutines.delay
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -107,10 +110,16 @@ object Clock {
     fun time(ts: Long): String = at(ts).format(hm)
     fun day(ts: Long): Long = at(ts).toLocalDate().toEpochDay()
     fun long(ts: Long): String = at(ts).format(f("MMMM d, yyyy"))
+    /** The date between two days of a chat. Discord always spells it out, the others say today and yesterday. */
+    fun header(ts: Long, now: Long, theme: String): String {
+        val sameYear = at(ts).year == at(now).year
+        return when { theme == "discord" -> at(ts).format(f("MMMM d, yyyy")); days(ts, now) == 0L -> "Today"; days(ts, now) == 1L -> "Yesterday"; theme == "signal" -> at(ts).format(f(if (sameYear) "EEE, MMM d" else "MMM d, yyyy")); else -> at(ts).format(f(if (sameYear) "MMMM d" else "MMMM d, yyyy")) }
+    }
     fun medium(ts: Long): String = at(ts).format(f("MMM d, yyyy"))
     fun soon(ts: Long): String = at(ts).format(f(if (use24) "EEE HH:mm" else "EEE h:mm a"))
-    fun stamp(ts: Long, now: Long = System.currentTimeMillis()): String = when (days(ts, now)) { 0L -> time(ts); 1L -> "Yesterday at ${time(ts)}"; else -> at(ts).format(f("M/d/yy")) + ", " + time(ts) }
-    fun row(ts: Long, now: Long): String = when (days(ts, now)) { 0L -> time(ts); 1L -> "Yesterday"; in 2L..5L -> at(ts).format(f("EEE")); else -> at(ts).format(f("M/d/yy")) }
+    fun stamp(ts: Long, now: Long = System.currentTimeMillis()): String = when (days(ts, now)) { 0L -> time(ts); 1L -> "Yesterday at ${time(ts)}"; else -> at(ts).format(f("M/d/yyyy")) + " " + time(ts) }
+    /** The time in a chat list. Signal says how long ago for a day and then the date. */
+    fun row(ts: Long, now: Long, theme: String): String = when { theme == "signal" && now - ts < MINUTE -> "Now"; theme == "signal" && now - ts < HOUR -> "${(now - ts) / MINUTE}m"; days(ts, now) == 0L -> time(ts); days(ts, now) == 1L && theme != "telegram" -> "Yesterday"; days(ts, now) in 1L..5L -> at(ts).format(f("EEE")); at(ts).year == at(now).year -> at(ts).format(f("MMM d")); else -> at(ts).format(f("M/d/yy")) }
     fun ago(ts: Long, now: Long): String { val d = now - ts; return when { d < MINUTE -> "now"; d < HOUR -> "${d / MINUTE}m"; d < DAY -> "${d / HOUR}h"; d < 7 * DAY -> "${d / DAY}d"; else -> at(ts).format(f("MMM d")) } }
     fun theirs(p: Person, now: Long, seconds: Boolean = false): String = p.local(now).format(f((if (use24) "HH:mm" else "h:mm") + (if (seconds) ":ss" else "") + (if (use24) "" else " a")))
     fun theirDay(p: Person, now: Long): String = p.local(now).format(f("EEEE"))
@@ -160,9 +169,8 @@ private fun Face(p: Wearer?, modifier: Modifier, shape: Shape) {
 @Composable
 fun Avatar(p: Wearer?, size: Dp, modifier: Modifier = Modifier, status: String = "", typing: Boolean = false, deco: Boolean = true, ring: Color = skin.deep, animate: Boolean = false) {
     val worn = if (deco) p?.deco.orEmpty() else ""
-    val shape = if (skin.id == "slack" && worn.isEmpty()) RoundedCornerShape(22) else CircleShape
     Box(modifier.size(size)) {
-        Face(p, Modifier.fillMaxSize(), shape)
+        Face(p, Modifier.fillMaxSize(), CircleShape)
         if (worn.isNotEmpty()) Decoration(worn, Modifier.align(Alignment.Center).requiredSize(size * 1.2f), animate)
         if (typing) TypingBadge(size, ring) else if (status.isNotEmpty()) StatusDot(status, size * .3f, Modifier.align(Alignment.BottomEnd).offset(size * .03f, size * .03f), ring)
     }
@@ -175,7 +183,7 @@ private fun BoxScope.TypingBadge(size: Dp, ring: Color) = Row(Modifier.align(Ali
 fun ChatAvatar(c: Chat, size: Dp, modifier: Modifier = Modifier, status: Boolean = false, typing: Boolean = false, deco: Boolean = true, ring: Color = skin.deep, animate: Boolean = false) {
     if (c is Person) { Avatar(c, size, modifier, if (status) snap.presence(c).status else "", typing, deco, ring, animate); return }
     val who = snap.members(c as Group)
-    val shape = if (skin.id == "slack") RoundedCornerShape(22) else CircleShape
+    val shape = CircleShape
     Box(modifier.size(size)) {
         Face(who.getOrNull(0), Modifier.size(size * .68f), shape)
         Box(Modifier.align(Alignment.BottomEnd).background(ring, shape).padding(size * .045f)) { Face(who.getOrNull(1), Modifier.size(size * .6f), shape) }
@@ -215,30 +223,45 @@ fun Cover(title: String, modifier: Modifier) {
 }
 
 // ============================================================ ticks
+/** How far one of your messages has come. */
+enum class Step(val label: String) { SENDING("Sending"), SENT("Sent"), DELIVERED("Delivered"), READ("Read") }
+
+/** Follows a message from sent to delivered to read, to the second. */
 @Composable
-fun Ticks(m: Message, c: Chat, now: Long, modifier: Modifier = Modifier, plain: Color = Color.Unspecified) {
-    val s = skin
-    if (s.id == "lantern" || s.id == "imessage" || s.flat) return
-    val read = c.seenTs >= m.ts
-    val gone = c is Person && (c.blocked || app.nookdm.chat.engine.Life.presence(c, now).status == "offline")
-    val two = read || s.id != "telegram" && !gone
-    val base = if (plain == Color.Unspecified) s.muted else plain
-    val label = if (read) "Read" else if (two) "Delivered" else "Sent"
-    if (s.id == "signal") Canvas(modifier.size(if (two) 20.dp else 12.dp, 12.dp).semantics { contentDescription = label }) {
-        val r = size.height / 2 - 1.dp.toPx() / 2; val w = 1.1.dp.toPx(); val back = s.me
-        fun mark(x: Float, full: Boolean) {
-            val o = Offset(x, size.height / 2)
-            if (full) drawCircle(base, r, o) else drawCircle(base, r, o, style = Stroke(w))
-            val p = Path().apply { moveTo(o.x - r * .48f, o.y + r * .05f); lineTo(o.x - r * .1f, o.y + r * .42f); lineTo(o.x + r * .5f, o.y - r * .35f) }
-            drawPath(p, if (full) back else base, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+fun stepOf(m: Message, c: Chat): Step {
+    var now by remember(m.id) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(m.id, m.arrives) { for (t in listOf(m.ts + 350, m.arrives)) { val wait = t - System.currentTimeMillis(); if (wait in 1..DAY) delay(wait + 15); now = System.currentTimeMillis() } }
+    return when { c.seenTs >= m.ts -> Step.READ; m.arrives > now && now - m.ts < 350 -> Step.SENDING; m.arrives > now || (c as? Person)?.blocked == true -> Step.SENT; else -> Step.DELIVERED }
+}
+
+@Composable
+fun Ticks(m: Message, c: Chat, modifier: Modifier = Modifier, tint: Color = skin.muted, /** What the ticks sit on. */ on: Color = skin.deep) {
+    val s = skin; val step = stepOf(m, c)
+    if (s.flat) return
+    val size = if (s.id == "signal") DpSize(if (step >= Step.DELIVERED) 22.dp else 12.dp, 12.dp) else DpSize(17.dp, 11.dp)
+    Canvas(modifier.size(size).semantics { contentDescription = step.label }) {
+        val h = this.size.height; val round = Stroke(1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        if (step == Step.SENDING) {
+            // A small clock while it is on its way.
+            val r = h / 2 - 1.dp.toPx(); val o = Offset(this.size.width - h / 2, h / 2)
+            drawCircle(tint, r, o, style = round); drawPath(Path().apply { moveTo(o.x, o.y - r * .55f); lineTo(o.x, o.y); lineTo(o.x + r * .45f, o.y) }, tint, style = round)
+        } else if (s.id == "signal") {
+            // One ring is sent, two are delivered, two solid ones are read.
+            val r = h / 2 - .6.dp.toPx()
+            fun mark(x: Float, solid: Boolean) {
+                val o = Offset(x, h / 2)
+                if (solid) drawCircle(tint, h / 2, o) else drawCircle(tint, r, o, style = Stroke(1.2.dp.toPx()))
+                drawPath(Path().apply { moveTo(o.x - r * .46f, o.y + r * .04f); lineTo(o.x - r * .1f, o.y + r * .4f); lineTo(o.x + r * .48f, o.y - r * .34f) }, if (solid) on else tint, style = round)
+            }
+            val right = this.size.width - h / 2
+            if (step >= Step.DELIVERED) { mark(h / 2, step == Step.READ); drawCircle(on, h / 2 + 1.1.dp.toPx(), Offset(right, h / 2)) }
+            mark(right, step == Step.READ)
+        } else {
+            // Telegram has one tick until it is read, then two.
+            val k = this.size.width / 18f; val st = Stroke(1.55f * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            if (step == Step.READ) { drawPath(Path().apply { moveTo(1 * k, 6.3f * k); lineTo(4.6f * k, 10 * k); lineTo(12 * k, 2 * k) }, tint, style = st); drawPath(Path().apply { moveTo(7.9f * k, 9.300f * k); lineTo(8.600f * k, 10 * k); lineTo(16 * k, 2 * k) }, tint, style = st) }
+            else drawPath(Path().apply { moveTo(4.500f * k, 6.300f * k); lineTo(8 * k, 10 * k); lineTo(15.500f * k, 2 * k) }, tint, style = st)
         }
-        if (two) { mark(size.height / 2, read); drawCircle(if (plain == Color.Unspecified) s.deep else back, r + w, Offset(size.width - size.height / 2, size.height / 2)) }
-        mark(size.width - size.height / 2, read)
-    } else Canvas(modifier.size(17.dp, 11.dp).semantics { contentDescription = label }) {
-        val k = size.width / 18f; val c1 = if (read) (if (s.id == "whatsapp") Color(0xFF53BDEB) else Color(0xFF8FD0FF)) else base
-        val st = Stroke(1.6f * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        if (two) { drawPath(Path().apply { moveTo(1 * k, 6.5f * k); lineTo(4.5f * k, 10 * k); lineTo(12 * k, 2 * k) }, c1, style = st); drawPath(Path().apply { moveTo(7.8f * k, 9.2f * k); lineTo(8.6f * k, 10 * k); lineTo(16 * k, 2 * k) }, c1, style = st) }
-        else drawPath(Path().apply { moveTo(3 * k, 6.5f * k); lineTo(6.5f * k, 10 * k); lineTo(14 * k, 2 * k) }, c1, style = st)
     }
 }
 
@@ -252,9 +275,9 @@ enum class Tone { MAIN, SOFT, DANGER, GOOD }
 @Composable
 fun Btn(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.MAIN, icon: ImageVector? = null, enabled: Boolean = true, small: Boolean = false, onClick: () -> Unit) {
     val s = skin
-    val bg = when (tone) { Tone.MAIN -> s.accent; Tone.SOFT -> s.button; Tone.DANGER -> Color(0xFFDA373C); Tone.GOOD -> Color(0xFF248046) }
+    val bg = when (tone) { Tone.MAIN -> s.accent; Tone.SOFT -> s.button; Tone.DANGER -> Color(0xFFDA373C); Tone.GOOD -> if (s.id == "discord") Color(0xFF248046) else s.accent }
     val fg = if (tone == Tone.MAIN) s.onAccent else Color.White
-    val shape = RoundedCornerShape(when (s.id) { "slack" -> 6.dp; "imessage" -> 12.dp; "discord" -> 10.dp; else -> 22.dp })
+    val shape = RoundedCornerShape(when (s.id) { "discord" -> 9.dp; "telegram" -> 13.dp; else -> 24.dp })
     Row(modifier.clip(shape).background(if (enabled) bg else bg.copy(alpha = .4f)).clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = if (small) 34.dp else 46.dp).padding(horizontal = if (small) 14.dp else 18.dp), Arrangement.Center, Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, null, Modifier.size(18.dp), fg); Spacer(Modifier.width(8.dp)) }
         Txt(text, size = if (small) 14f else 15.5f, color = fg.copy(alpha = if (enabled) 1f else .6f), weight = FontWeight.SemiBold, lines = 1)
@@ -264,9 +287,8 @@ fun Btn(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.MAIN, ico
 @Composable
 fun Chip(text: String, on: Boolean = false, modifier: Modifier = Modifier, icon: ImageVector? = null, count: Int = 0, onClick: () -> Unit) {
     val s = skin
-    val green = s.id == "whatsapp" && on
-    Row(modifier.clip(CircleShape).background(if (green) Color(0xFF103529) else if (on) s.accent else s.card).clickable(role = Role.Button, onClick = onClick).heightIn(min = 34.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-        val fg = if (green) Color(0xFF7FE0C2) else if (on) s.onAccent else s.soft
+    Row(modifier.clip(CircleShape).background(if (on) (if (s.id == "signal") s.button else s.accent) else s.card).clickable(role = Role.Button, onClick = onClick).heightIn(min = 34.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        val fg = if (on) Color.White else s.soft
         if (icon != null) Icon(icon, null, Modifier.size(16.dp), fg)
         Txt(text, size = 14f, color = fg, weight = FontWeight.SemiBold, lines = 1)
         if (count > 0) Txt("$count", size = 13f, color = fg, weight = FontWeight.Bold)
@@ -274,32 +296,35 @@ fun Chip(text: String, on: Boolean = false, modifier: Modifier = Modifier, icon:
 }
 
 @Composable
-fun Count(n: Int, modifier: Modifier = Modifier, bg: Color = if (skin.id == "discord") Danger else skin.accent, fg: Color = if (skin.id == "discord") Color.White else skin.onAccent) {
+fun Count(n: Int, modifier: Modifier = Modifier, bg: Color = skin.badge, fg: Color = skin.onBadge) {
     if (n > 0) Box(modifier.widthIn(min = 19.dp).height(19.dp).background(bg, CircleShape).padding(horizontal = 5.dp), Alignment.Center) { Text(if (n > 99) "99+" else "$n", color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(fontFamily = skin.font)) }
 }
 
 @Composable
 fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) = Switch(on, onChange, Modifier.scale(.86f), colors = SwitchDefaults.colors(
-    checkedTrackColor = if (skin.id == "imessage") Color(0xFF30D158) else if (skin.id == "discord") Online else skin.accent, checkedThumbColor = Color.White, uncheckedThumbColor = skin.soft, uncheckedTrackColor = skin.hover, uncheckedBorderColor = skin.muted,
+    checkedTrackColor = if (skin.id == "signal") skin.link else skin.accent, checkedThumbColor = if (skin.id == "signal") Color(0xFF1D2C55) else Color.White, uncheckedThumbColor = skin.soft, uncheckedTrackColor = skin.hover, uncheckedBorderColor = skin.muted,
 ))
 
-/** A group of rows. Most themes put them on a card, a few run them edge to edge. */
+/** A group of rows. Discord and Telegram put them on a card, Signal runs them edge to edge. */
 @Composable
 fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val s = skin
-    val wide = s.id in setOf("whatsapp", "signal", "slack")
-    Column((if (wide) modifier.fillMaxWidth() else modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(s.corner)).background(s.card)).padding(vertical = if (wide) 0.dp else 3.dp), content = content)
+    val s = skin; val wide = s.id == "signal"
+    Column(if (wide) modifier.fillMaxWidth() else modifier.fillMaxWidth().padding(horizontal = if (s.flat) 16.dp else 12.dp).clip(RoundedCornerShape(s.corner)).background(s.card), content = content)
 }
+
+/** A thin line between two rows of a [Card], starting where their text does. */
+@Composable
+fun Gap(icon: Boolean = true) { if (skin.id != "signal") Box(Modifier.padding(start = if (icon) 52.dp else 16.dp, end = if (skin.flat) 14.dp else 0.dp).fillMaxWidth().height(.7.dp).background(if (skin.flat) skin.line else Color.Black.copy(alpha = .32f))) }
 
 @Composable
 fun Item(icon: ImageVector?, title: String, note: String = "", modifier: Modifier = Modifier, danger: Boolean = false, tile: Color? = null, onClick: (() -> Unit)? = null, end: @Composable RowScope.() -> Unit = {}) {
-    val s = skin
-    Row(modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 9.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        val fg = if (danger) Danger else s.soft
-        if (icon != null) { if (tile != null) Box(Modifier.size(30.dp).background(tile, RoundedCornerShape(8.dp)), Alignment.Center) { Icon(icon, null, Modifier.size(19.dp), Color.White) } else Icon(icon, null, Modifier.size(23.dp), fg) }
+    val s = skin; val wide = s.id == "signal"
+    Row(modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).heightIn(min = 52.dp).padding(horizontal = if (wide) 23.dp else 16.dp, vertical = 8.dp), Arrangement.spacedBy(if (wide) 23.dp else 15.dp), Alignment.CenterVertically) {
+        val fg = if (danger) Danger else if (wide || s.flat) s.bright else s.soft
+        if (icon != null) { if (tile != null) Box(Modifier.size(29.dp).background(tile, RoundedCornerShape(8.dp)), Alignment.Center) { Icon(icon, null, Modifier.size(18.dp), Color.White) } else Icon(icon, null, Modifier.size(if (s.flat) 21.dp else 22.dp), fg) }
         Column(Modifier.weight(1f)) {
-            Txt(title, size = 16f, color = if (danger) Danger else s.bright, weight = FontWeight.Medium)
-            if (note.isNotEmpty()) Txt(note, size = 13f, color = s.muted)
+            Txt(title, size = if (s.flat) 14.5f else 16f, color = if (danger) Danger else s.bright, weight = if (s.flat) FontWeight.Medium else null)
+            if (note.isNotEmpty()) Txt(note, size = if (s.flat) 12.5f else 13.5f, color = s.muted)
         }
         end()
     }
@@ -317,25 +342,31 @@ fun Line(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(1.d
 @Composable
 fun Field(
     value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, label: String = "", hint: String = "", note: String = "", noteColor: Color = skin.muted, max: Int = 500, lines: Int = 1, secret: Boolean = false, plain: Boolean = false, focus: FocusRequester? = null, onDone: (() -> Unit)? = null,
+    bad: Boolean = false, email: Boolean = false, next: Boolean = false, tail: (@Composable () -> Unit)? = null,
 ) = Column(modifier.fillMaxWidth()) {
-    val s = skin
+    val s = skin; val shape = RoundedCornerShape(if (s.flat) 8.dp else 14.dp)
     if (label.isNotEmpty()) Txt(label, Modifier.padding(bottom = 7.dp), 13.5f, s.soft, FontWeight.SemiBold)
     BasicTextField(
         value, { if (it.length <= max) onChange(it) else onChange(it.take(max)) }, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = label.ifEmpty { hint } },
         textStyle = TextStyle(s.bright, 16.sp, fontFamily = s.font), cursorBrush = SolidColor(s.link), singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 6,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(if (plain || secret) KeyboardCapitalization.None else KeyboardCapitalization.Sentences, if (plain || secret) false else null, if (secret) KeyboardType.Password else KeyboardType.Text, if (lines == 1) ImeAction.Done else ImeAction.Default),
+        keyboardOptions = KeyboardOptions(if (plain || secret || email) KeyboardCapitalization.None else KeyboardCapitalization.Sentences, if (plain || secret || email) false else null, if (secret) KeyboardType.Password else if (email) KeyboardType.Email else KeyboardType.Text, if (next) ImeAction.Next else if (lines == 1) ImeAction.Done else ImeAction.Default),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() ?: defaultKeyboardAction(ImeAction.Done) }),
-    ) { inner -> Box(Modifier.fillMaxWidth().background(if (s.id == "slack" || s.id == "imessage") s.input else s.deep, RoundedCornerShape(12.dp)).border(BorderStroke(1.dp, s.line), RoundedCornerShape(12.dp)).padding(14.dp)) { if (value.isEmpty() && hint.isNotEmpty()) Txt(hint, size = 16f, color = s.muted, lines = 1); inner() } }
+    ) { inner ->
+        Box(contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.fillMaxWidth().background(s.input, shape).border(BorderStroke(1.dp, if (bad) Danger else if (s.flat) s.hover else Color.Transparent), shape).padding(start = 14.dp, end = if (tail != null) 48.dp else 14.dp, top = 14.dp, bottom = 14.dp)) { if (value.isEmpty() && hint.isNotEmpty()) Txt(hint, size = 16f, color = s.muted, lines = 1); inner() }
+            tail?.invoke()
+        }
+    }
     if (note.isNotEmpty()) Txt(note, Modifier.padding(top = 7.dp), 13f, noteColor, rich = true)
 }
 
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "Search", focus: FocusRequester? = null) {
     val s = skin
-    val shape = RoundedCornerShape(when (s.id) { "slack" -> 8.dp; "imessage" -> 11.dp; else -> 22.dp })
+    val shape = RoundedCornerShape(if (s.flat) 8.dp else 22.dp)
     BasicTextField(value, onChange, modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = hint }, singleLine = true, textStyle = TextStyle(s.bright, 15.5.sp, fontFamily = s.font), cursorBrush = SolidColor(s.link), keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, imeAction = ImeAction.Search)) { inner ->
-        Row(Modifier.fillMaxWidth().height(42.dp).background(if (s.id == "discord") s.card else s.input, shape).padding(start = 13.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(42.dp).background(if (s.flat) s.deep else s.input, shape).then(if (s.flat) Modifier.border(1.dp, s.hover, shape) else Modifier).padding(start = 13.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
             Icon(Ic.search, null, Modifier.size(19.dp), s.muted)
             Box(Modifier.weight(1f)) { if (value.isEmpty()) Txt(hint, size = 15.5f, color = s.muted, lines = 1); inner() }
             if (value.isNotEmpty()) IconBtn(Ic.x, "Clear", size = 17.dp, box = 40.dp, tint = s.muted) { onChange("") }
@@ -352,16 +383,11 @@ fun Empty(title: String, text: String, modifier: Modifier = Modifier, action: @C
 
 /** The bar at the top of a page you can go back from. */
 @Composable
-fun PageBar(title: String, end: @Composable RowScope.() -> Unit = {}) {
-    val s = skin; val u = ui
-    val ios = s.id == "imessage"
-    Box(Modifier.fillMaxWidth().background(if (s.id == "discord") s.deep else s.header).padding(PaddingValues(horizontal = 4.dp)).height(54.dp)) {
-        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            if (ios) Row(Modifier.clip(CircleShape).clickable { u.back() }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Ic.back, "Back", Modifier.size(24.dp), s.accent); Txt("Back", size = 17f, color = s.accent) }
-            else { IconBtn(Ic.back, "Back", tint = s.bright) { u.back() }; Txt(title, Modifier.padding(start = 6.dp), 19f, s.bright, s.titleWeight, 1) }
-            Spacer(Modifier.weight(1f)); end()
-        }
-        if (ios) Txt(title, Modifier.align(Alignment.Center), 17f, s.bright, FontWeight.SemiBold, 1)
+fun PageBar(title: String, close: Boolean = false, back: (() -> Unit)? = null, end: @Composable RowScope.() -> Unit = {}) {
+    val s = skin; val u = ui; val x = snap
+    Row(Modifier.fillMaxWidth().height(if (s.id == "signal") 64.dp else 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box { IconBtn(if (close) Ic.x else Ic.back, if (close) "Close" else "Back", tint = s.bright, box = 48.dp) { if (back != null) back() else if (close) u.tab = Ui.HOME else u.back() }; if (close) Count(x.unread, Modifier.align(Alignment.BottomEnd).padding(end = 3.dp, bottom = 3.dp)) }
+        Txt(title, Modifier.padding(start = if (s.flat) 3.dp else 15.dp).weight(1f), if (s.flat) 16f else if (s.id == "signal") 22f else 20f, s.bright, s.titleWeight, 1); end()
     }
 }
 

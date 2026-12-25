@@ -1,12 +1,16 @@
 package app.nookdm.chat.data
 
 import androidx.compose.runtime.Immutable
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 const val ME = "me"
+/** The account of everything that was made before there were accounts, until somebody claims it. */
+const val GUEST = ""
 const val SYS = "sys"
 const val MINUTE = 60_000L
 const val HOUR = 60 * MINUTE
@@ -133,6 +137,8 @@ data class Person(
     val requestSeen: Boolean = false,
     /** People this stranger says they know. Becomes real links once you are friends. */
     val knows: List<String> = emptyList(),
+    /** The account this belongs to. A backup groups by account instead of repeating it. */
+    @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 ) : Chat, Wearer {
     val shown: String get() = nick.ifBlank { name }
     override val title: String get() = shown
@@ -154,6 +160,7 @@ data class Group(
     override val awaiting: Boolean = false,
     override val seenTs: Long = 0,
     override val holdUntil: Long = 0,
+    @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 ) : Chat {
     override val title: String get() = name
     override val since: Long get() = created
@@ -177,6 +184,8 @@ data class Media(
         const val VOICE = "voice"
         const val GIFT = "gift"
         const val MUSIC = "music"
+        /** A share card. [kind] is the service, [title] and [by] are made up, and there is no address behind it. */
+        const val LINK = "link"
         val PICTURES = setOf(GIF, STICKER, IMAGE)
     }
 }
@@ -191,7 +200,7 @@ data class Reaction(val emoji: String, val by: List<String>)
 
 @Immutable
 @Serializable
-@Entity(tableName = "messages", indices = [Index("chatId", "ts")])
+@Entity(tableName = "messages", indices = [Index("chatId", "ts"), Index("accountId")])
 data class Message(
     @PrimaryKey val id: String,
     val chatId: String,
@@ -205,6 +214,11 @@ data class Message(
     val edited: Boolean = false,
     val pinned: Boolean = false,
     val deleted: Boolean = false,
+    /** When it reaches the other phone. Until then it is only sent. */
+    @ColumnInfo(defaultValue = "0") val arrives: Long = 0,
+    /** What an edited message said first. */
+    @ColumnInfo(defaultValue = "") val was: String = "",
+    @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 ) {
     val mine: Boolean get() = sender == ME
     val isPicture: Boolean get() = media != null && media.type in Media.PICTURES
@@ -220,6 +234,7 @@ data class Memory(
     val kind: String,
     val text: String,
     val ts: Long,
+    @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 )
 
 /** Something you said you would do. They ask about it after [at]. */
@@ -231,6 +246,7 @@ data class Plan(
     val personId: String,
     val text: String,
     val at: Long,
+    @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 )
 
 /** The background event feed. With [tell] set, [a] told [b] something about you. */
@@ -244,17 +260,36 @@ data class Lore(
     val b: String,
     val text: String,
     val tell: Boolean = false,
+    @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 )
 
 /** Two friends who know each other. [a] always sorts before [b]. */
 @Serializable
 @Entity(tableName = "links", primaryKeys = ["a", "b"])
-data class Link(val a: String, val b: String)
+data class Link(val a: String, val b: String, @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST)
 
 /** A store item you own, for example `deco:arc`. */
+@Entity(tableName = "owned", primaryKeys = ["accountId", "item"])
+data class Owned(val item: String, val at: Long, val accountId: String)
+
+/** One account on this phone. The password itself is never stored, only [hash], made from it with [salt] and [rounds]. */
+@Immutable
 @Serializable
-@Entity(tableName = "owned")
-data class Owned(@PrimaryKey val item: String, val at: Long)
+@Entity(tableName = "accounts", indices = [Index("email", unique = true)])
+data class Account(
+    @PrimaryKey val id: String,
+    val email: String,
+    val username: String,
+    val name: String,
+    val avatar: String = "",
+    val hue: Int = 0,
+    val salt: String,
+    val hash: String,
+    val rounds: Int,
+    val created: Long,
+) {
+    override fun toString() = "Account($id)"
+}
 
 @Immutable
 @Serializable
@@ -300,24 +335,37 @@ data class Settings(
     val typing: Boolean = true,
     val showSearch: Boolean = true,
     val showPins: Boolean = true,
-    val autosave: Boolean = true,
-    val backupKeys: Boolean = true,
-    val exportKeys: Boolean = false,
 )
 
-/** Everything small that isn't a table: you, your settings and the app's own bookkeeping. */
+/** Everything small about one account that isn't a table: you and your settings. */
 @Immutable
 @Serializable
 data class Prefs(
     val me: Profile = Profile(),
     val settings: Settings = Settings(),
-    val installId: String = "",
     val lastRoll: String = "",
     val lastLore: Long = 0,
     val recentEmoji: List<String> = emptyList(),
     val models: List<String> = emptyList(),
+)
+
+/** What this phone remembers, whoever is logged in. */
+@Immutable
+@Serializable
+data class Device(
+    val installId: String = "",
+    /** The account that is logged in, [GUEST] for chats nobody has claimed yet, or null when nobody is. */
+    val session: String? = null,
+    /** Accounts you can switch to without a password, because you haven't logged out of them. */
+    val remembered: List<String> = emptyList(),
+    val sharedKeys: Boolean = true,
+    /** The look of the login screens: the last theme somebody used. */
+    val theme: String = "discord",
     val lastSeenVersion: String = "",
     val restoreChecked: Boolean = false,
+    val autosave: Boolean = true,
+    val backupKeys: Boolean = true,
+    val exportKeys: Boolean = false,
     val backupUri: String = "",
     val backupAt: Long = 0,
     val backupDay: String = "",

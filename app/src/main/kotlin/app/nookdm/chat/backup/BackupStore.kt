@@ -67,20 +67,20 @@ class BackupStore(private val context: Context, private val repo: Repo, private 
     suspend fun write(): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
             repo.awaitReady()
-            if (!open || !repo.settings.autosave) return@withLock false
-            val b = full(repo.settings.backupKeys)
+            if (!open || !repo.device.value.autosave) return@withLock false
+            val b = full(repo.device.value.backupKeys)
             if (!b.worthKeeping && b.keys?.gemini.isNullOrEmpty()) return@withLock false
-            val p = repo.prefs.value
+            val p = repo.device.value
             val today = LocalDate.now().toString()
             try {
                 // Once a day the last good copy is set aside, so a phone that dies mid-write can't take everything with it.
                 if (p.backupDay.isNotEmpty() && p.backupDay != today) runCatching { keepPrevious(p.backupUri) }
                 val uri = save(p.backupUri, NAME) { NookJson.stream(b, it) }
-                repo.editPrefs(quiet = true) { it.copy(backupUri = uri, backupAt = System.currentTimeMillis(), backupDay = today, backupError = "") }
+                repo.editDevice { it.copy(backupUri = uri, backupAt = System.currentTimeMillis(), backupDay = today, backupError = "") }
                 true
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                repo.editPrefs(quiet = true) { it.copy(backupError = (e.message ?: "Android refused the file").take(160)) }
+                repo.editDevice { it.copy(backupError = (e.message ?: "Android refused the file").take(160)) }
                 false
             }
         }
@@ -136,9 +136,9 @@ class BackupStore(private val context: Context, private val repo: Repo, private 
         Backup.parse(text ?: throw IllegalArgumentException("That file couldn't be opened."), files)
     }
 
-    suspend fun export(uri: Uri) = withContext(Dispatchers.IO) { val b = full(repo.settings.exportKeys); NookJson.stream(b, context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("That file couldn't be written.")) }
+    suspend fun export(uri: Uri) = withContext(Dispatchers.IO) { val b = full(repo.device.value.exportKeys); NookJson.stream(b, context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("That file couldn't be written.")) }
 
-    suspend fun restore(b: Backup) { open = true; repo.replaceAll(b) }
+    suspend fun restore(b: Backup) { open = true; repo.restore(b) }
 
     /** Clears photos that no message or profile uses any more. */
     suspend fun tidy() = withContext(Dispatchers.IO) { repo.awaitReady(); files.sweep(repo.snapshot(false).photoUrls()) }

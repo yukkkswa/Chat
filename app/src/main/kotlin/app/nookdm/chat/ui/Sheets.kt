@@ -91,9 +91,13 @@ fun SheetHost() {
             is Sheet.Gift -> Bottom(sheet, scroll = false) { val friends = snap.friends; Title("Gift to a friend"); LazyColumn { items(friends, { it.id }) { f -> Row(Modifier.fillMaxWidth().clickable { u.giveTo(sheet.item, f.id) }.padding(horizontal = 18.dp, vertical = 9.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) { Avatar(f, 40.dp, deco = false, ring = skin.card); Column { Txt(f.shown, size = 16f, color = skin.bright, weight = FontWeight.SemiBold, lines = 1); Txt(f.username, size = 13.5f, color = skin.muted, lines = 1) } } } } }
             is Sheet.Link -> Bottom(sheet) { LinkSheet(sheet, close) }
             is Sheet.Picture -> PictureView(sheet.url, close)
-            is Sheet.Ask -> AlertDialog(close, { Btn(sheet.yes, tone = if (sheet.danger) Tone.DANGER else Tone.MAIN, small = true) { close(); sheet.onYes() } }, dismissButton = { Btn("Cancel", tone = Tone.SOFT, small = true, onClick = close) }, title = { Txt(sheet.title, size = 20f, color = skin.bright, weight = FontWeight.Bold) }, text = { Txt(sheet.text, color = skin.soft) }, containerColor = skin.card)
+            is Sheet.Ask -> AlertDialog(close, { Btn(sheet.yes, tone = if (sheet.danger) Tone.DANGER else Tone.MAIN, small = true) { close(); sheet.onYes() } }, dismissButton = { Btn("Cancel", tone = Tone.SOFT, small = true, onClick = close) }, title = { Txt(sheet.title, size = 20f, color = skin.bright, weight = FontWeight.Bold) }, text = { Txt(sheet.text, color = skin.soft) }, containerColor = skin.sheet)
             is Sheet.Menu -> Bottom(sheet) { if (sheet.title.isNotEmpty()) Title(sheet.title); for (o in sheet.options) Item(o.icon, o.label, danger = o.danger, onClick = { close(); o.go() }) { Count(o.count) } }
             Sheet.WhatsNew -> WhatsNew(close)
+            Sheet.Accounts -> Bottom(sheet) { Accounts(close) }
+            Sheet.NewPassword -> Bottom(sheet) { NewPassword(close) }
+            Sheet.DeleteAccount -> Bottom(sheet) { DeleteAccount(close) }
+            is Sheet.DevCall -> Bottom(sheet) { DevCallView(sheet.call) }
         }
     }
 }
@@ -104,12 +108,12 @@ private fun Bottom(sheet: Sheet, bare: Boolean = false, scroll: Boolean = true, 
     val u = ui; val s = skin
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val shape = RoundedCornerShape(topStart = s.corner.coerceIn(10.dp, 22.dp), topEnd = s.corner.coerceIn(10.dp, 22.dp))
-    ModalBottomSheet({ u.close(sheet) }, sheetState = state, shape = shape, containerColor = s.card, contentColor = s.text, scrimColor = Color.Black.copy(alpha = .6f), dragHandle = if (bare) null else ({ Box(Modifier.padding(vertical = 10.dp).size(38.dp, 4.dp).background(s.button, CircleShape)) }), contentWindowInsets = { WindowInsets.ime }) {
+    ModalBottomSheet({ u.close(sheet) }, sheetState = state, shape = shape, containerColor = s.sheet, contentColor = s.text, scrimColor = Color.Black.copy(alpha = .6f), dragHandle = if (bare) null else ({ Box(Modifier.padding(vertical = 10.dp).size(38.dp, 4.dp).background(s.button, CircleShape)) }), contentWindowInsets = { WindowInsets.ime }) {
         if (bare) content() else Column((if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp), content = content)
     }
 }
 
-@Composable private fun Title(text: String) = Txt(text, Modifier.padding(horizontal = 18.dp, vertical = 9.dp), 20f, skin.bright, FontWeight.Bold)
+@Composable fun Title(text: String) = Txt(text, Modifier.padding(horizontal = 18.dp, vertical = 9.dp), 20f, skin.bright, FontWeight.Bold)
 
 @Composable
 private fun MessageMenu(sheet: Sheet.MessageMenu, close: () -> Unit) {
@@ -119,6 +123,7 @@ private fun MessageMenu(sheet: Sheet.MessageMenu, close: () -> Unit) {
         Box(Modifier.size(45.dp).clip(CircleShape).background(s.hover).clickable(onClickLabel = "More emoji") { u.show(Sheet.MoreEmoji(m.id)) }, Alignment.Center) { Icon(Ic.plus, "More emoji", Modifier.size(22.dp), s.bright) }
     }
     Spacer(Modifier.height(7.dp))
+    if (m.edited && m.was.isNotEmpty() && m.was != m.text) Txt("First sent as: ${m.was}", Modifier.padding(horizontal = 18.dp, vertical = 5.dp), 13f, s.muted, lines = 3)
     Item(Ic.reply, "Reply", onClick = { close(); sheet.onReply() })
     if (m.text.isNotEmpty()) Item(Ic.copy, "Copy text", onClick = { scope.launch { clip.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("Message", m.text))); close(); if (android.os.Build.VERSION.SDK_INT < 33) u.say("Copied") } })
     Item(Ic.pin, if (m.pinned) "Unpin" else "Pin", onClick = { close(); u.pin(m) })
@@ -175,16 +180,17 @@ private fun EditMe(close: () -> Unit) {
     val pickBanner = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) scope.launch { runCatching { u.graph.files.import(uri, 1280, false).url }.onSuccess { banner = it }.onFailure { u.say("This phone can't open that picture") } } }
     val images = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     val now = me.copy(name = name, avatar = pic, bannerUrl = banner)
+    val x = snap; val taken = x.accounts.any { it.id != x.device.session && it.username == user }
     Title("Edit profile")
-    Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(150.dp)) { BannerOf(now, Modifier.fillMaxWidth().height(112.dp).clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Change banner") { pickBanner.launch(images) }); Box(Modifier.align(Alignment.BottomStart).padding(start = 14.dp).clip(if (skin.id == "slack") RoundedCornerShape(16.dp) else CircleShape).background(skin.card).clickable(onClickLabel = "Change picture") { pickPic.launch(images) }.padding(4.dp)) { Avatar(now, 74.dp, deco = false, ring = skin.card) } }
+    Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(150.dp)) { BannerOf(now, Modifier.fillMaxWidth().height(112.dp).clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Change banner") { pickBanner.launch(images) }); Box(Modifier.align(Alignment.BottomStart).padding(start = 14.dp).clip(CircleShape).background(skin.card).clickable(onClickLabel = "Change picture") { pickPic.launch(images) }.padding(4.dp)) { Avatar(now, 74.dp, deco = false, ring = skin.card) } }
     Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) { Chip("Picture", icon = Ic.img) { pickPic.launch(images) }; Chip("Banner", icon = Ic.img) { pickBanner.launch(images) }; if (pic.isNotEmpty()) Chip("Remove picture") { pic = "" } }
     if (banner.isNotEmpty()) Row(Modifier.padding(horizontal = 18.dp)) { Chip("Remove banner") { banner = "" } }
     Column(Modifier.padding(18.dp), Arrangement.spacedBy(15.dp)) {
         Field(name, { name = it }, label = "Display name", hint = "What friends call you", max = 32)
-        Field(user, { user = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' || c == '.' } }, label = "Username", plain = true, max = 32)
+        Field(user, { user = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' || c == '.' } }, label = "Username", note = if (taken) "Another account on this phone has that name" else "", noteColor = Danger, bad = taken, plain = true, max = 32)
         Field(pro, { pro = it }, label = "Pronouns", hint = "Optional", plain = true, max = 24)
         Field(bio, { bio = it }, label = "About me", hint = "Friends can read this", max = 190, lines = 3)
-        Btn("Save", Modifier.fillMaxWidth(), enabled = name.isNotBlank() && user.isNotBlank()) { close(); u.model.run { u.graph.repo.editMe { it.copy(name = name.trim(), username = user, pronouns = pro.trim(), bio = bio.trim(), avatar = pic, bannerUrl = banner) } } }
+        Btn("Save", Modifier.fillMaxWidth(), enabled = name.isNotBlank() && user.isNotBlank() && !taken) { close(); u.model.run { u.graph.repo.editMe { it.copy(name = name.trim(), username = user, pronouns = pro.trim(), bio = bio.trim(), avatar = pic, bannerUrl = banner) } } }
     }
 }
 
@@ -218,7 +224,7 @@ private fun PictureView(url: String, close: () -> Unit) {
 @Composable
 private fun WhatsNew(close: () -> Unit) {
     val s = skin
-    AlertDialog(close, { Btn("Got it", Modifier.fillMaxWidth(), onClick = close) }, title = { Txt("What's new in ${CHANGELOG.first().first}", size = 22f, color = s.bright, weight = FontWeight.ExtraBold) }, containerColor = s.card, text = {
+    AlertDialog(close, { Btn("Got it", Modifier.fillMaxWidth(), onClick = close) }, title = { Txt("What's new in ${CHANGELOG.first().first}", size = 22f, color = s.bright, weight = FontWeight.ExtraBold) }, containerColor = s.sheet, text = {
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
             for ((n, entry) in CHANGELOG.withIndex()) { if (n > 0) Txt(entry.first, Modifier.padding(top = 12.dp), 17f, s.bright, FontWeight.Bold); for (t in entry.second) Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) { Box(Modifier.padding(top = 8.dp).size(5.dp).background(s.link, CircleShape)); Txt("$t.", size = 15f) } }
         }

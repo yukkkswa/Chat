@@ -3,6 +3,8 @@ package app.nookdm.chat.net
 import app.nookdm.chat.data.ApiKeys
 import app.nookdm.chat.data.NookJson
 import app.nookdm.chat.data.Settings
+import app.nookdm.chat.engine.Call
+import app.nookdm.chat.engine.Dev
 import app.nookdm.chat.engine.Persona
 import app.nookdm.chat.engine.pick
 import java.io.IOException
@@ -26,7 +28,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.Call
+import okhttp3.Call as HttpCall
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -35,7 +37,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
-/** [code] is one of nokey, badkey, nomodel, limit, busy, empty, offline, timeout, klipy, photo, nophoto or bad. */
+/** [code] is one of nokey, badkey, nomodel, limit, busy, empty, offline, timeout, klipy, photo, nophoto, thoughts or bad. */
 class ApiError(val code: String, message: String) : Exception(message)
 
 data class Turn(val role: String, val text: String, val images: List<String> = emptyList())
@@ -63,8 +65,9 @@ fun okImage(u: String) = Regex("^https://[^\\s\"'<>\\\\]+$", RegexOption.IGNORE_
 data class Hosts(val gemini: String = "https://generativelanguage.googleapis.com", val klipy: String = "https://api.klipy.com", val pexels: String = "https://api.pexels.com", val unsplash: String = "https://api.unsplash.com")
 
 class Http(val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()) {
-    suspend fun send(request: Request): HttpReply {
-        val r = client.newCall(request).await()
+    /** [limit] is how many milliseconds the whole call may take, answer included. */
+    suspend fun send(request: Request, limit: Long = 0): HttpReply {
+        val r = client.newCall(request).also { if (limit > 0) it.timeout().timeout(limit, TimeUnit.MILLISECONDS) }.await()
         return withContext(Dispatchers.IO) {
             try { r.use { res -> HttpReply(res.code, runCatching { NookJson.parseToJsonElement(res.body.string()) }.getOrElse { if (it is IOException) throw it else null }) } }
             catch (e: IOException) { throw offline(e) }
@@ -73,11 +76,11 @@ class Http(val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, 
 
     private fun offline(e: IOException) = if (e is InterruptedIOException) ApiError("timeout", "That took too long. Check your connection.") else ApiError("offline", "You're offline or the service can't be reached.")
 
-    private suspend fun Call.await(): Response = suspendCancellableCoroutine { c ->
+    private suspend fun HttpCall.await(): Response = suspendCancellableCoroutine { c ->
         c.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
-            override fun onResponse(call: Call, response: Response) { if (c.isActive) c.resume(response) else response.close() }
-            override fun onFailure(call: Call, e: IOException) { if (c.isActive) c.resumeWith(Result.failure(offline(e))) }
+            override fun onResponse(call: HttpCall, response: Response) { if (c.isActive) c.resume(response) else response.close() }
+            override fun onFailure(call: HttpCall, e: IOException) { if (c.isActive) c.resumeWith(Result.failure(offline(e))) }
         })
     }
 }
@@ -91,6 +94,8 @@ class Gemini(private val http: Http, private val hosts: Hosts, private val keys:
 
     /** Models that turned down a thinking setting while the app has been running. */
     private val noThink = ConcurrentHashMap.newKeySet<String>()
+    /** Models that were too slow, and until when they are left alone. */
+    private val slow = ConcurrentHashMap<String, Long>()
     private fun thinking(m: String): JsonObject? = when {
         m in noThink || !m.startsWith("gemini") -> null
         "2.5" in m -> if ("pro" in m) null else buildJsonObject { put("thinkingBudget", 0) }
@@ -100,19 +105,26 @@ class Gemini(private val http: Http, private val hosts: Hosts, private val keys:
 
     fun model(): String = settings().let { s -> s.customModel.trim().removePrefix("models/").ifEmpty { s.model } }
 
+    /** How long the picked model gets before the fast one steps in. Tests shorten it. */
+    var patience = 22_000L
+
     suspend fun ask(system: String = "", contents: List<Turn>, json: Boolean = false, max: Int = 2048, model: String? = null): String {
         if (keys().gemini.isBlank()) throw ApiError("nokey", "Add your Gemini API key to start chatting.")
         val first = model ?: model()
-        return try { call(first, system, contents, json, max) }
+        val spare = settings().fallback && first != LITE
+        // A model that just kept someone waiting would do it again, so for a few minutes the fast one answers.
+        if (spare && (slow[first] ?: 0) > System.currentTimeMillis()) try { return call(LITE, system, contents, json, max, 0) } catch (_: ApiError) { slow.remove(first) }
+        return try { call(first, system, contents, json, max, if (spare) patience else 0) }
         catch (e: ApiError) {
-            if (e.code !in setOf("limit", "busy", "nomodel") || !settings().fallback || first == LITE) throw e
-            try { call(LITE, system, contents, json, max) } catch (_: ApiError) { throw e }
+            if (e.code == "timeout") slow[first] = System.currentTimeMillis() + 5 * 60_000
+            if (!spare || e.code !in setOf("limit", "busy", "nomodel", "timeout", "thoughts")) throw e
+            try { call(LITE, system, contents, json, max, 0) } catch (_: ApiError) { throw e }
         }
     }
 
     suspend fun askJson(contents: String, max: Int = 1024, model: String? = null): JsonElement? = looseJson(ask(contents = listOf(Turn("user", contents)), json = true, max = max, model = model))
 
-    private suspend fun call(m: String, system: String, contents: List<Turn>, json: Boolean, max: Int): String {
+    private suspend fun call(m: String, system: String, contents: List<Turn>, json: Boolean, max: Int, limit: Long): String {
         val think = thinking(m)
         val body = buildJsonObject {
             putJsonArray("contents") {
@@ -124,14 +136,22 @@ class Gemini(private val http: Http, private val hosts: Hosts, private val keys:
                     }
                 }
             }
-            putJsonObject("generationConfig") { put("maxOutputTokens", max); if (json) put("responseMimeType", "application/json"); if (think != null) put("thinkingConfig", think) }
+            // Thinking counts as output, so it gets room of its own. Without that a long thought leaves nothing for the reply.
+            putJsonObject("generationConfig") { put("maxOutputTokens", max + if ("2.0" in m || "1.5" in m) 0 else 6144); if (json) put("responseMimeType", "application/json"); if (think != null) put("thinkingConfig", think) }
             if (system.isNotEmpty()) putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", system) } } }
         }
         val url = hosts.gemini.toHttpUrl().newBuilder().addPathSegments("v1beta/models").addPathSegment("$m:generateContent").build()
-        val r = http.send(Request.Builder().url(url).header("x-goog-api-key", headerSafe(keys().gemini)).post(body.toString().toRequestBody(JSON)).build())
+        val from = System.currentTimeMillis()
+        fun log(status: Int, answer: JsonElement?, reply: String) = Dev.log {
+            val u = answer.at("usageMetadata")
+            Call(from, m, status, System.currentTimeMillis() - from, u.at("promptTokenCount").int() ?: 0, u.at("thoughtsTokenCount").int() ?: 0, u.at("candidatesTokenCount").int() ?: 0, (if (system.isEmpty()) "" else "SYSTEM\n$system\n\n") + contents.joinToString("\n") { "${it.role.uppercase()}: ${it.text}${if (it.images.isEmpty()) "" else " [${it.images.size} photo]"}" }, reply)
+        }
+        val r = try { http.send(Request.Builder().url(url).header("x-goog-api-key", headerSafe(keys().gemini)).post(body.toString().toRequestBody(JSON)).build(), limit) }
+        catch (e: ApiError) { log(0, null, "${e.code}: ${e.message}"); throw if (e.code == "timeout") ApiError("timeout", "Gemini took too long to answer. Try again, or pick Flash-Lite in Settings.") else e }
+        log(r.status, r.body, r.body.toString())
         if (!r.ok) {
             val raw = r.body.at("error").toString()
-            if (r.status == 400 && think != null && raw.contains("think", true)) { noThink += m; return call(m, system, contents, json, max) }
+            if (r.status == 400 && think != null && raw.contains("think", true)) { noThink += m; return call(m, system, contents, json, max, limit) }
             throw when {
                 Regex("API_KEY_INVALID|API key not valid|API key expired", RegexOption.IGNORE_CASE).containsMatchIn(raw) || r.status == 401 -> ApiError("badkey", "Your Gemini API key isn't valid.")
                 r.status == 403 -> ApiError("badkey", "This Gemini key isn't allowed to use that model.")
@@ -142,10 +162,14 @@ class Gemini(private val http: Http, private val hosts: Hosts, private val keys:
             }
         }
         val c = r.body.at("candidates").at(0)
-        val text = c.at("content").at("parts").items().filter { it.at("thought").bool() != true }.joinToString("") { it.at("text").str() }.trim()
+        val parts = c.at("content").at("parts").items()
+        val text = withoutThoughts(parts.filter { it.at("thought").bool() != true }.joinToString("") { it.at("text").str() })
         if (text.isEmpty()) {
             val refused = r.body.at("promptFeedback").at("blockReason").str().isNotEmpty() || Regex("SAFETY|PROHIBITED|BLOCKLIST").containsMatchIn(c.at("finishReason").str())
-            throw ApiError("empty", if (refused) "Gemini declined to answer that one." else "No reply came through.")
+            if (refused) throw ApiError("empty", "Gemini declined to answer that one.")
+            // It thought and never got to the answer.
+            if (parts.isNotEmpty() || c.at("finishReason").str() == "MAX_TOKENS") throw ApiError("thoughts", "Gemini got lost in thought. Try again.")
+            throw ApiError("empty", "No reply came through.")
         }
         return text
     }
@@ -158,6 +182,24 @@ class Gemini(private val http: Http, private val hosts: Hosts, private val keys:
         return r.body.at("models").items().filter { m -> m.at("supportedGenerationMethods").items().any { it.str() == "generateContent" } }.map { it.at("name").str().removePrefix("models/") }
             .filter { Regex("^(gemini|gemma)").containsMatchIn(it) && !Regex("image|tts|audio|live|robotics|computer|embedding").containsMatchIn(it) }
     }
+}
+
+private val THOUGHT_TAG = Regex("<(think|thinking|thought|thoughts|reasoning)>[\\s\\S]*?(</\\1>|$)", RegexOption.IGNORE_CASE)
+private val THOUGHT_START = Regex("^\\s*(\\*\\*)?(thoughts?|thinking( process)?|reasoning|analysis)(\\*\\*)?\\s*(:|\\n)", RegexOption.IGNORE_CASE)
+
+/**
+ * Some models write their thinking into the answer instead of marking it. None of that may reach a chat. What comes
+ * back is the answer alone, or nothing when there was only thinking.
+ */
+fun withoutThoughts(raw: String): String {
+    var t = THOUGHT_TAG.replace(raw, "").replace(Regex("</(think|thinking|thought|thoughts|reasoning)>", RegexOption.IGNORE_CASE), "").trim()
+    if (THOUGHT_START.containsMatchIn(t)) {
+        val tag = Regex("\\[\\s*VIBE", RegexOption.IGNORE_CASE).findAll(t).lastOrNull()
+        val gap = Regex("\\n\\s*\\n").findAll(t).lastOrNull()
+        val json = Regex("(?m)^\\s*[\\[{]").find(t)
+        t = when { tag != null -> t.substring(tag.range.first); json != null -> t.substring(json.range.first); gap != null -> t.substring(gap.range.last + 1); else -> "" }
+    }
+    return t.trim()
 }
 
 /** A pasted key can carry spaces or odd characters that OkHttp would refuse with a crash. */

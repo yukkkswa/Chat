@@ -20,15 +20,12 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 
-val THEME_IDS = listOf("discord", "whatsapp", "telegram", "signal", "imessage", "slack", "lantern")
+val THEME_IDS = listOf("discord", "signal", "telegram")
 
-/** One complete copy of the app. */
+/** Everything one account has. */
 @Serializable
-data class Backup(
-    val app: String = "nook",
-    val format: Int = 4,
-    val version: String = "",
-    val exportedAt: Long = 0,
+data class AccountData(
+    val account: String = GUEST,
     val people: List<Person> = emptyList(),
     val groups: List<Group> = emptyList(),
     val links: List<Link> = emptyList(),
@@ -38,28 +35,71 @@ data class Backup(
     val lore: List<Lore> = emptyList(),
     val owned: List<String> = emptyList(),
     val prefs: Prefs = Prefs(),
+    /** Only when accounts don't share keys. */
+    val keys: ApiKeys? = null,
+) {
+    val worthKeeping get() = people.isNotEmpty() || messages.isNotEmpty()
+
+    /** The same world with new ids, for when another account on this phone already uses them. */
+    fun renamed(): AccountData {
+        val names = HashMap<String, String>()
+        fun n(id: String) = if (id == ME || id == SYS || id.isEmpty()) id else names.getOrPut(id) { newId() }
+        return copy(
+            people = people.map { p -> p.copy(id = n(p.id), intro = if (people.any { it.id == p.intro }) n(p.intro) else p.intro, knows = p.knows.map(::n)) }, groups = groups.map { g -> g.copy(id = n(g.id), members = g.members.map(::n), by = n(g.by)) },
+            links = links.map { l -> val a = n(l.a); val b = n(l.b); if (a < b) Link(a, b) else Link(b, a) },
+            messages = messages.map { m -> m.copy(id = n(m.id), chatId = n(m.chatId), sender = n(m.sender), reply = m.reply?.let { it.copy(id = n(it.id), sender = n(it.sender)) }, reactions = m.reactions.map { r -> r.copy(by = r.by.map(::n)) }) },
+            memories = memories.map { it.copy(personId = n(it.personId)) }, plans = plans.map { it.copy(personId = n(it.personId)) }, lore = lore.map { it.copy(a = n(it.a), b = n(it.b)) },
+        )
+    }
+}
+
+/** One complete copy of the app. Accounts are in it with a salted hash, never with a password. */
+@Serializable
+data class Backup(
+    val app: String = "nook",
+    val format: Int = 5,
+    val version: String = "",
+    val exportedAt: Long = 0,
+    val accounts: List<Account> = emptyList(),
+    val worlds: List<AccountData> = emptyList(),
+    val sharedKeys: Boolean = true,
     val keys: ApiKeys? = null,
     /** The photos you picked, as base64, by file name. */
     val photos: Map<String, String> = emptyMap(),
 ) {
-    val friends get() = people.count { it.relation == Relation.FRIEND }
-    val worthKeeping get() = people.isNotEmpty() || messages.isNotEmpty()
+    val friends get() = worlds.sumOf { w -> w.people.count { it.relation == Relation.FRIEND } }
+    val messages get() = worlds.sumOf { it.messages.size }
+    val worthKeeping get() = accounts.isNotEmpty() || worlds.any { it.worthKeeping }
 
     /** Every stored photo the copy points at. */
-    fun photoUrls(): Set<String> = (people.flatMap { listOf(it.avatar, it.bannerUrl) } + listOf(prefs.me.avatar, prefs.me.bannerUrl) + messages.mapNotNull { it.media?.url }).filterTo(HashSet()) { it.startsWith(MediaFiles.SCHEME) }
+    fun photoUrls(): Set<String> = (worlds.flatMap { w -> w.people.flatMap { listOf(it.avatar, it.bannerUrl) } + listOf(w.prefs.me.avatar, w.prefs.me.bannerUrl) + w.messages.mapNotNull { it.media?.url } } + accounts.map { it.avatar }).filterTo(HashSet()) { it.startsWith(MediaFiles.SCHEME) }
 
     companion object {
+        private class Damaged : IllegalArgumentException("That backup is damaged.")
+
         /** Reads a backup from any version of Nook. Throws a readable message when it can't. */
         fun parse(text: String, files: MediaFiles): Backup {
             val o = runCatching { NookJson.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: throw IllegalArgumentException("That file isn't a Nook backup.")
             if (o.at("app").str() != "nook") throw IllegalArgumentException("That file isn't a Nook backup.")
             val format = o.at("format").int() ?: 1
-            if (format > 4) throw IllegalArgumentException("That backup comes from a newer version of Nook. Update the app first.")
-            val b = if (format == 4) runCatching { NookJson.decodeFromJsonElement<Backup>(o) }.getOrElse { throw IllegalArgumentException("That backup is damaged.") } else Legacy(files).read(o)
+            val b = when {
+                format > 5 -> throw IllegalArgumentException("That backup comes from a newer version of Nook. Update the app first.")
+                format == 5 -> runCatching { NookJson.decodeFromJsonElement<Backup>(o) }.getOrElse { throw Damaged() }
+                // Version 3.0 knew one world and had it at the top of the file.
+                format == 4 -> runCatching { NookJson.decodeFromJsonElement<Backup>(JsonObject(o - "format")).copy(worlds = listOf(NookJson.decodeFromJsonElement<AccountData>(JsonObject(o - "keys")))) }.getOrElse { throw Damaged() }
+                else -> Legacy(files).read(o)
+            }
             for ((name, data) in b.photos) files.restore(name, data)
             return b.copy(photos = emptyMap()).checked()
         }
     }
+}
+
+private fun Backup.checked(): Backup {
+    val real = accounts.filter { it.id.isNotBlank() && it.email == cleanEmail(it.email) && emailProblem(it.email) == null && Passwords.sound(it) }.distinctBy { it.id }.distinctBy { it.email }
+        .map { it.copy(name = it.name.take(40).ifBlank { "you" }, username = cleanUsername(it.username).ifEmpty { "you" }, avatar = image(it.avatar), hue = Math.floorMod(it.hue, 6)) }
+    val ids = real.mapTo(HashSet()) { it.id }
+    return copy(accounts = real, worlds = worlds.filter { it.account == GUEST || it.account in ids }.distinctBy { it.account }.map { it.checked() })
 }
 
 private fun image(u: String) = if (u.startsWith(MediaFiles.SCHEME) || okImage(u)) u else ""
@@ -67,7 +107,7 @@ private fun known(kind: String, id: String) = if (Catalog.find(kind, id) != null
 private fun badges(l: List<String>) = l.filter { Catalog.find(Catalog.BADGE, it) != null }.distinct()
 
 /** A file can be edited by hand, so nothing in it is trusted to make sense. */
-private fun Backup.checked(): Backup {
+private fun AccountData.checked(): AccountData {
     val now = System.currentTimeMillis()
     val folks = people.filter { it.id.isNotBlank() && it.id != ME && it.id != SYS }.distinctBy { it.id }.map { p ->
         val lost = !World.knows(p.persona)
@@ -91,10 +131,11 @@ private fun Backup.checked(): Backup {
                 x == null -> null
                 x.type in Media.PICTURES -> image(x.url).let { u -> if (u.isEmpty()) null else x.copy(url = u, w = x.w.coerceIn(0, 8000), h = x.h.coerceIn(0, 8000)) }
                 x.type == Media.GIFT -> if (Catalog.find(x.kind, x.title) == null) null else x
+                x.type == Media.LINK -> x.copy(url = "", title = x.title.take(120), by = x.by.take(60), w = x.w.coerceIn(0, 36000))
                 x.type == Media.VOICE || x.type == Media.MUSIC -> x.copy(url = "", w = x.w.coerceIn(1, 900))
                 else -> null
             }
-            m.copy(text = m.text.take(4000), ts = m.ts.coerceAtMost(now), media = media)
+            m.copy(text = m.text.take(4000), was = m.was.take(4000), arrives = m.arrives.coerceAtMost(now), ts = m.ts.coerceAtMost(now), media = media)
         },
         memories = memories.filter { it.personId in friends && (it.kind in VAULT || it.kind == SELF) }.map { it.copy(text = it.text.take(140)) }, plans = plans.filter { it.personId in friends }, lore = lore.filter { it.a in friends && it.b in friends }, owned = owned.filter { Catalog.byKey(it) != null }.distinct(),
         prefs = prefs.copy(
@@ -172,17 +213,20 @@ class Legacy(private val files: MediaFiles) {
         val set = s.at("set")
         val d = Settings()
         val roll = s.at("lastRoll").str().split("-").mapNotNull { it.toIntOrNull() }
-        return Backup(
-            version = o.at("version").str(), exportedAt = runCatching { Instant.parse(o.at("exportedAt").str()).toEpochMilli() }.getOrDefault(now), people = friends + incoming + outgoing, groups = groups, links = pairs.toList(), messages = messages, memories = memories, plans = plans,
+        val world = AccountData(
+            people = friends + incoming + outgoing, groups = groups, links = pairs.toList(), messages = messages, memories = memories, plans = plans,
             lore = s.at("lore").items().map { Lore(ts = it.at("ts").long() ?: now, a = it.at("a").str(), b = it.at("b").str(), text = it.at("t").str().take(200), tell = it.at("tell").bool() == true) }, owned = s.at("owned").items().map { it.str() },
             prefs = Prefs(
                 me = Profile(name = me.at("name").str(), username = me.at("username").str(), pronouns = me.at("pronouns").str(), bio = me.at("bio").str(), custom = me.at("custom").str(), avatar = picture(me.at("avatar").str()), hue = me.at("hue").int() ?: 0, deco = me.at("deco").str(), banner = me.at("banner").str(), bannerUrl = picture(me.at("bannerUrl").str()), plate = me.at("plate").str(), theme = me.at("theme").str(), fx = me.at("fx").str(), badges = me.at("badges").items().map { it.str() }, status = me.at("status").str(), statusSince = me.at("statusSince").long() ?: now, created = me.at("created").long() ?: now),
                 settings = Settings(
                     model = set.at("model").str().ifEmpty { d.model }, customModel = set.at("customModel").str(), fallback = set.at("fallback").bool() ?: true, theme = set.at("theme").str(), wallpaper = set.at("wallpaper").bool() ?: true, motion = set.at("motion").bool() ?: true, compact = set.at("density").str() == "compact", scale = set.at("scale").int() ?: 100, sounds = set.at("sfx").bool() ?: true, vibration = set.at("vibes").bool() ?: true, notifications = set.at("notif").bool() ?: true,
-                    dndQuiet = set.at("dndQuiet").bool() ?: true, dndPings = set.at("dndPings").bool() ?: false, pings = set.at("pings").bool() ?: true, pingMin = set.at("pingMin").int() ?: d.pingMin, pingMax = set.at("pingMax").int() ?: d.pingMax, typing = set.at("typing").bool() ?: true, showSearch = set.at("showSearch").bool() ?: true, showPins = set.at("showPins").bool() ?: true, exportKeys = set.at("exportKeys").bool() ?: false,
+                    dndQuiet = set.at("dndQuiet").bool() ?: true, dndPings = set.at("dndPings").bool() ?: false, pings = set.at("pings").bool() ?: true, pingMin = set.at("pingMin").int() ?: d.pingMin, pingMax = set.at("pingMax").int() ?: d.pingMax, typing = set.at("typing").bool() ?: true, showSearch = set.at("showSearch").bool() ?: true, showPins = set.at("showPins").bool() ?: true,
                 ),
                 lastRoll = if (roll.size == 3) "%04d-%02d-%02d".format(roll[0], roll[1], roll[2]) else "", lastLore = s.at("lastLore").long() ?: 0, recentEmoji = s.at("recent").items().map { it.str() }.take(32),
             ),
+        )
+        return Backup(
+            version = o.at("version").str(), exportedAt = runCatching { Instant.parse(o.at("exportedAt").str()).toEpochMilli() }.getOrDefault(now), worlds = listOf(world),
             keys = o.at("keys")?.let { k -> ApiKeys(k.at("gemini").str(), k.at("klipy").str(), k.at("pexels").str(), k.at("unsplash").str()) },
         )
     }

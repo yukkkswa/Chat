@@ -21,9 +21,11 @@ data class Persona(
     val acts: List<String>, val live: String, val closed: Double, val pq: List<String>, val fp: Fingerprint,
 )
 
-@Serializable data class Country(val name: String, val lang: String, val tz: List<String>, val names: List<String>, val note: String)
+@Serializable data class Country(val name: String, val lang: String, val tz: List<String>, val names: List<String>, val note: String, /** First names the way people there write them. */ val native: List<String> = emptyList())
 @Serializable data class LifeEvent(val id: String, val note: String, val status: String, val days: Double)
 @Serializable data class Track(val title: String, val by: String)
+/** Something a friend might send a link to. All of it is invented, so no card points at a real person's work. */
+@Serializable data class Share(val kind: String, val title: String, val by: String, val w: Int = 0)
 @Serializable data class HolidayRule(val date: String, val name: String, val off: String, val seen: String)
 
 @Serializable
@@ -31,6 +33,7 @@ data class WorldData(
     val countries: List<Country>, val jobs: Map<String, List<Double>>, val conditions: Map<String, String>, val events: List<LifeEvent>, val lore: List<String>,
     val retention: Map<String, String>, val names: List<String>, val words: Map<String, List<String>>, val smallCaps: Map<String, String>, val pronouns: List<String>,
     val bios: Map<String, List<String>>, val offDays: List<String>, val tracks: Map<String, List<Track>>, val holidays: List<HolidayRule>,
+    val jokeNames: List<String>, val nameEmoji: Map<String, List<String>>, val statuses: Map<String, List<String>>, val shares: Map<String, List<Share>>,
 )
 
 fun chance(p: Double): Boolean = Random.nextDouble() < p
@@ -83,16 +86,39 @@ fun tasteless(name: String) = BANNED.containsMatchIn(name)
 fun cleanUsername(raw: String): String = Normalizer.normalize(raw.lowercase(), Normalizer.Form.NFKD)
     .replace(Regex("[^a-z0-9._]"), "").replace(Regex("\\.{2,}"), ".").trim('.').take(32)
 
-data class Identity(val name: String, val username: String, val pronouns: String, val bio: String, val custom: String)
+data class Identity(val name: String, val username: String, val pronouns: String, val bio: String, val custom: String, /** Their real first name. */ val first: String)
 
-private object Fonts {
-    fun shift(s: String, from: Int) = buildString { for (c in s) if (c in 'a'..'z') appendCodePoint(from + (c - 'a')) else append(c) }
-    fun serifItalic(s: String) = buildString { for (c in s) if (c == 'h') append('ℎ') else append(shift(c.toString(), 0x1D44E)) }
-    fun sansBold(s: String) = shift(s, 0x1D5EE)
-    fun smallCaps(s: String) = s.map { World.data.smallCaps[it.toString()] ?: it.toString() }.joinToString("")
+/** Letters from the fancy fonts older versions used in names, turned back into plain ones. */
+fun plainName(name: String): String {
+    val back = World.data.smallCaps.entries.associate { it.value to it.key }
+    val t = Normalizer.normalize(name, Normalizer.Form.NFKD).takeIf { name.codePoints().anyMatch { it in 0x1D400..0x1D7FF || it == 0x210E } } ?: name
+    val caps = t.map { back[it.toString()] ?: it.toString() }.joinToString("")
+    // One small capital can be a real letter somewhere, a word full of them is a font.
+    return if (t.count { back.containsKey(it.toString()) } > 1) caps else t
 }
 
-/** A made up name for when Gemini can't write one. */
+/**
+ * What somebody calls themselves in an app. Most people type their first name and stop there, some never change it
+ * from their username, and a few have a joke nobody remembers the start of.
+ */
+fun displayName(p: Persona, country: Country, first: String, username: String): String {
+    val big = first.replaceFirstChar { it.uppercase() }
+    val x = Random.nextDouble()
+    return when {
+        x < .22 -> first
+        x < .36 -> big
+        // Written the way it is at home, if that is different.
+        x < .52 -> if (country.native.isNotEmpty()) country.native.pick().let { if (chance(.4)) it.lowercase() else it } else if (chance(.5)) first else big
+        x < .62 -> username
+        x < .69 -> when (Random.nextInt(5)) { 0 -> first.take(1); 1 -> first.take(1).uppercase(); 2 -> "${first.take(1)}."; 3 -> "${first.take(1)}${('a'..'z').random()}"; else -> "$big ${('A'..'Z').random()}." }
+        x < .77 -> when (Random.nextInt(4)) { 0 -> first.take(3); 1 -> first.take(2) + first[1]; 2 -> first + first.last(); else -> first.take(3) + "s" }
+        x < .87 -> when (Random.nextInt(7)) { 0 -> "$first."; 1 -> "$first ˙"; 2 -> "⋆ $first"; 3 -> ".$first"; 4 -> "$first *"; 5 -> "~$first"; else -> "$first :)" }
+        x < .94 -> when (Random.nextInt(4)) { 0 -> World.data.jokeNames.pick(); 1 -> "$first (real)"; 2 -> "not $first"; else -> World.data.words.getValue(p.cat).pick() }
+        else -> "$first ${World.data.nameEmoji.getValue(p.cat).pick()}"
+    }
+}
+
+/** A made up profile for when Gemini can't write one. */
 fun localIdentity(p: Persona, country: Country): Identity {
     while (true) {
         val n = if (chance(.75)) country.names.pick() else World.data.names.pick()
@@ -106,13 +132,8 @@ fun localIdentity(p: Persona, country: Country): Identity {
                 6 -> n.filter { it !in "aeiou" }.ifEmpty { n } + "_$w"; 7 -> "$n${Random.nextInt(1, 10)}${Random.nextInt(1, 10)}"; else -> "${w}y.$w2"
             },
         )
-        val base = if (chance(.6)) n else w
-        val name = when (Random.nextInt(15)) {
-            in 0..2 -> base; 3 -> base.replaceFirstChar { it.uppercase() }; 4 -> doubled(base); 5 -> Fonts.serifItalic(base); 6 -> Fonts.smallCaps(base); 7 -> Fonts.sansBold(base)
-            8 -> "$base ˙"; 9 -> "⋆ $base"; 10 -> "$base﹒"; 11 -> "$base ᶻ"; 12 -> "✦ $base"; 13 -> "${base}ₓ"; else -> "$base."
-        }
-        if (username.length < 3 || tasteless(username) || tasteless(name)) continue
-        return Identity(name, username, if (p.id == "femboy") "he/him" else World.data.pronouns.pick(), if (chance(.2)) "" else World.data.bios.getValue(p.cat).pick(), "")
+        if (username.length < 3 || tasteless(username)) continue
+        return Identity(displayName(p, country, n, username), username, if (p.id == "femboy") "he/him" else World.data.pronouns.pick(), if (chance(.2)) "" else World.data.bios.getValue(p.cat).pick(), "", n)
     }
 }
 

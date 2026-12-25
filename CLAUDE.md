@@ -19,29 +19,46 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 | Path | What it holds |
 | --- | --- |
 | `NookApp.kt` | `Graph`, the hand-made dependency graph, and the glue between engine, sounds and notifications |
-| `data/` | Room entities and DAOs, `Repo` (StateFlows over everything), preferences, key encryption, `Backup` and `Legacy` (v1 and v2 import) |
-| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store) |
+| `data/` | Room entities and DAOs, `Repo` (StateFlows over the account that is logged in), `Auth` (`AuthRepository`, accounts, password hashing), preferences, key encryption, `Backup` and `Legacy` (v1 and v2 import) |
+| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state) |
 | `net/` | Gemini, KLIPY, Pexels, Unsplash. `Hosts` lets tests use a local server |
 | `backup/` | Automatic copy through MediaStore, v2 WebView import |
 | `audio/` | Sound packs made from PCM with `AudioTrack` |
 | `work/` | `LifeWorker`, scheduling, notifications |
-| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts |
+| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages |
 
 `app/src/main/assets/`: `personas.json`, `world.json`, `emoji.json`. Room schemas are in `app/schemas` and are committed.
 
 ## Rules
 
 - **Release.** Raise `versionName` in `app/build.gradle.kts` and add the same version to the top of `Changelog.kt`, or the "What's new" popup won't open. A test checks this. `versionCode` is `30000 + BUILD_NUMBER`.
-- **Database.** Changing an entity needs a new version and a migration. Never use destructive migration: these are somebody's chats.
-- **Backups.** Everything people make must be in `Backup`. Old formats must keep importing. Nothing in a file is trusted: `checked()` cleans it.
+- **Database.** Changing an entity needs a new version and a migration. Never use destructive migration: these are somebody's chats. `UpgradeTest` opens a real old database.
+- **Backups.** Everything people make must be in `Backup`. Old formats must keep importing. Nothing in a file is trusted: `checked()` cleans it. Format 5 has one `AccountData` per account plus the account records, with salted hashes only.
 - **Auto-backup** goes to `Documents/Nook/nook-backup.json` through MediaStore, debounced, and on `ON_STOP`. After a reinstall Android hides the old file from the app, so the first screen offers a file picker.
 - **Signing.** The key lives in the secrets `ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Never change `applicationId` or how the key is loaded: updates would stop installing. The repository is public, so never commit or print a key or password.
 - **WorkManager** starts on demand (`Configuration.Provider`); its startup initializer is removed in the manifest.
 - **minSdk 26** without desugaring. Don't use newer Java APIs.
 
+## Accounts
+
+- The UI only talks to the `AuthRepository` interface. The one we have is local: accounts in the Room table `accounts`, the session ID in DataStore, passwords hashed with `PBKDF2WithHmacSHA256` and a random salt per account. A cloud backend replaces that class and nothing else.
+- Every row that belongs to somebody has an `accountId`, and queries that list things filter on it. A new table or list needs it too. `AppTest` checks that two accounts never see each other's data.
+- `GUEST` is the world from before accounts, or for people who tapped "Not now". Signing up can claim it. Never wipe it.
+- API keys are shared by all accounts unless the person turns that off.
+- Accounts exist on this phone only. Don't write text that suggests a server, a sent email or syncing.
+- Never log or store a password, or put one in a backup.
+
+## Developer Mode
+
+- Ten quick taps on the version in App Info unlock it, with a countdown from tap six.
+- Its state is `Dev`, in memory only. Never save any of it to Room, DataStore or a backup. It ends when the app closes.
+- The engine asks `Dev` (`pace`, `awake`, `noLeftOnRead`, `boost` and so on), so with it off all normal rules apply. New switches go there and on `DevPage`.
+- It's the only place where a person can change a friend's tier, mood or energy.
+- The log keeps the last requests to Gemini and never an API key.
+
 ## Themes
 
-Seven themes, and each is a full layout, not a palette: navigation, top bar, list rows, bubbles and tails, read marks, composer, settings and profile all differ. A new screen or element needs a decision for each of `discord`, `whatsapp`, `telegram`, `signal`, `imessage`, `slack` and `lantern`. Lantern is the original one: chats glow when they are new and cool down as they age. Run the screenshot tests and look at all seven after a UI change.
+Three themes, and each is a full layout, not a palette: navigation, top bar, list rows, bubbles and tails, read marks, composer, settings and profile all differ. A new screen or element needs a decision for each of `discord`, `signal` and `telegram`. A removed or unknown theme in an old file becomes `discord`. Run the screenshot tests and look at all three after a UI change.
 
 Don't make claims a theme's app makes but Nook can't keep, such as encryption.
 
@@ -53,7 +70,7 @@ Don't make claims a theme's app makes but Nook can't keep, such as encryption.
 
 ## Friends
 
-- Nobody can edit a friend. People can give a nickname, mute, block, gift and remove.
+- Nobody can edit a friend, except in Developer Mode. People can give a nickname, mute, block, gift and remove.
 - Trust goes Stranger, Acquaintance, Friend, Close Friend, over days.
 - The faint "i" in the corner of a profile opens the dossier, with everything hidden about that friend. Keep it easy to miss. Anything new that is hidden about a friend belongs there.
 - All characters are adults, flirting is never explicit, and the crisis rule in the prompt stays.
@@ -69,6 +86,7 @@ The point of the app is that friends feel like people. In prompts, personas and 
 - Moods and conditions show in how someone writes. They never announce them.
 - They can be wrong, forget, change the subject, leave you on read and be busy.
 - What they say has to match their clock, week, activity and memory. The state comes from `Life`, never from the model.
+- Thinking never reaches a chat: `Net` drops thought parts and leaked tags, and gives a slow model a time limit before Flash-Lite takes over. Typing dots are cleared in `finally`.
 - Reply markup: `|||` splits bubbles, `[REACT:emoji]` reacts, `[VOICE: ...]` is a voice note.
 
 ## Text in the app

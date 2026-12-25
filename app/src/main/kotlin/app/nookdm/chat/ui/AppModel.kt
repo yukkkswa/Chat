@@ -15,6 +15,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavHostController
 import app.nookdm.chat.Graph
 import app.nookdm.chat.data.ApiKeys
+import app.nookdm.chat.data.AccountInfo
+import app.nookdm.chat.data.AuthState
+import app.nookdm.chat.data.Device
+import app.nookdm.chat.engine.Dev
+import kotlinx.coroutines.flow.distinctUntilChanged
 import app.nookdm.chat.data.Chat
 import app.nookdm.chat.data.Group
 import app.nookdm.chat.data.HOUR
@@ -67,6 +72,7 @@ import kotlinx.serialization.Serializable
 data class Snap(
     val people: Map<String, Person> = emptyMap(), val groups: Map<String, Group> = emptyMap(), val links: Set<Link> = emptySet(), val lasts: Map<String, Message> = emptyMap(),
     val live: Map<String, Live> = emptyMap(), val prefs: Prefs = Prefs(), val keys: ApiKeys = ApiKeys(), val owned: Set<String> = emptySet(), val loaded: Boolean = false, val now: Long = System.currentTimeMillis(),
+    val device: Device = Device(), val auth: AuthState = AuthState.Loading, val accounts: List<AccountInfo> = emptyList(), val dev: Boolean = false,
 ) {
     val me get() = prefs.me
     val settings: Settings get() = prefs.settings
@@ -83,7 +89,9 @@ data class Snap(
     fun presence(p: Person): Presence = Life.presence(p, now)
     fun wearer(id: String): Wearer? = if (id == ME) me else people[id]
     fun name(id: String): String = if (id == ME) me.name else people[id]?.shown ?: "Former friend"
-    fun typing(id: String): String = if (settings.typing) live[id]?.typing.orEmpty() else ""
+    /** Everyone whose dots are showing, in the order they started. */
+    fun typers(id: String): List<String> = if (settings.typing) live[id]?.typing.orEmpty() else emptyList()
+    fun typingLine(c: Chat): String { val t = typers(c.id); return when { t.isEmpty() -> ""; c is Person -> "typing..."; t.size == 1 -> "${name(t[0])} is typing..."; t.size == 2 -> "${name(t[0])} and ${name(t[1])} are typing..."; else -> "Several people are typing..." } }
     fun line(p: Person): String = presence(p).let { it.line(now).ifEmpty { STATUS_NAME[it.status] ?: "" } }
     fun geminiState(): String = if (keys.gemini.isBlank()) "Not set" else if (prefs.models.isEmpty()) "Saved" else "Working"
 }
@@ -91,10 +99,10 @@ data class Snap(
 class AppModel(val graph: Graph) : ViewModel() {
     private val clock: Flow<Long> = flow { while (true) { emit(System.currentTimeMillis()); delay(10_000) } }
     val snap: StateFlow<Snap> = graph.repo.run {
-        combine(listOf(people, groups, links, lasts, graph.engine.live, prefs, keys, owned, loaded, clock)) { a ->
+        combine(listOf(people, groups, links, lasts, graph.engine.live, prefs, keys, owned, loaded, clock, device, graph.auth.state, graph.auth.accounts, Dev.state.map { it.on }.distinctUntilChanged())) { a ->
             @Suppress("UNCHECKED_CAST")
-            Snap(a[0] as Map<String, Person>, a[1] as Map<String, Group>, a[2] as Set<Link>, a[3] as Map<String, Message>, a[4] as Map<String, Live>, a[5] as Prefs, a[6] as ApiKeys, a[7] as Set<String>, a[8] as Boolean, a[9] as Long)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Snap(people.value, groups.value, links.value, lasts.value, graph.engine.live.value, prefs.value, keys.value, owned.value, loaded.value))
+            Snap(a[0] as Map<String, Person>, a[1] as Map<String, Group>, a[2] as Set<Link>, a[3] as Map<String, Message>, a[4] as Map<String, Live>, a[5] as Prefs, a[6] as ApiKeys, a[7] as Set<String>, a[8] as Boolean, a[9] as Long, a[10] as Device, a[11] as AuthState, a[12] as List<AccountInfo>, a[13] as Boolean)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Snap(people.value, groups.value, links.value, lasts.value, graph.engine.live.value, prefs.value, keys.value, owned.value, loaded.value, device = device.value, auth = graph.auth.state.value, accounts = graph.auth.accounts.value))
     }
     fun run(block: suspend CoroutineScope.() -> Unit) { graph.scope.launch(block = block) }
 }
@@ -117,6 +125,10 @@ sealed interface Sheet {
     data class Ask(val title: String, val text: String, val yes: String, val danger: Boolean = false, val onYes: () -> Unit) : Sheet
     data class Menu(val title: String, val options: List<Option>) : Sheet
     data object WhatsNew : Sheet
+    data object Accounts : Sheet
+    data object NewPassword : Sheet
+    data object DeleteAccount : Sheet
+    data class DevCall(val call: app.nookdm.chat.engine.Call) : Sheet
 }
 
 class Option(val icon: androidx.compose.ui.graphics.vector.ImageVector, val label: String, val count: Int = 0, val danger: Boolean = false, val go: () -> Unit)
@@ -132,6 +144,9 @@ class Ui(val model: AppModel, private val nav: NavHostController, val scope: Cor
     var query by mutableStateOf("")
     /** The friend a gift is for, when you came to the store from their profile. */
     var giftFor by mutableStateOf("")
+    /** The list under the title bar is scrolled, which tints the bar in some themes. */
+    var lifted by mutableStateOf(false)
+    var searching by mutableStateOf(false)
     val sheets = mutableStateListOf<Sheet>()
     /** Scrolls the open chat to a message. */
     var jumpTo: ((String) -> Unit)? = null
@@ -155,11 +170,13 @@ class Ui(val model: AppModel, private val nav: NavHostController, val scope: Cor
         if (fullProfile()) { closeAll(); nav.navigate(ProfileRoute(id)) { launchSingleTop = true } } else { sheets.removeAll { it is Sheet.Profile }; show(Sheet.Profile(id)) }
     }
     fun sound(kind: String) = graph.sound(kind)
+    /** The smallest vibration there is, for crossing a line or sending. */
+    fun tick() = buzz(6)
     fun buzz(ms: Long = 10) { if (graph.repo.settings.vibration) graph.sounds.buzz(ms) }
 
     fun groupMenu() = if (graph.repo.friends.size < 2) say("Groups need at least two friends") else show(Sheet.GroupEdit(""))
     fun newMenu() = show(Sheet.Menu("", listOf(Option(Ic.useradd, "Add friend") { addFriend() }, Option(Ic.users, "New group") { closeAll(); groupMenu() })))
-    fun mainMenu(s: Snap) = show(Sheet.Menu("", listOf(Option(Ic.users, "Friends", s.requests.size) { go(FRIENDS) }, Option(Ic.useradd, "Add friend") { addFriend() }, Option(Ic.users, "New group") { closeAll(); groupMenu() }, Option(Ic.shop, "Store") { go(STORE) }, Option(Ic.gear, "Settings") { go(YOU) })))
+    fun readAll() { for (c in graph.repo.chats()) if (c.unread > 0) graph.engine.read(c.id) }
 
     companion object { const val HOME = "home"; const val FRIENDS = "req"; const val STORE = "store"; const val YOU = "you" }
 }
@@ -179,8 +196,11 @@ class ChatModel(private val graph: Graph, val id: String) : ViewModel() {
     val messages: StateFlow<List<Message>?> = limit.flatMapLatest { repo.db.messages().page(id, it) }.map { it as List<Message>? }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val pinned: StateFlow<List<Message>> = repo.db.messages().pinned(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** The first message you hadn't read when you opened the chat. */
+    /** The first message that came in while you were away. */
     var newest by mutableStateOf(""); private set
+    /** How many there were, and when the first one came. */
+    var missed by mutableStateOf(0); private set
+    var missedAt by mutableStateOf(0L); private set
     var draft by mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
     var reply by mutableStateOf<Reply?>(null)
     var attached by mutableStateOf<Media?>(null)
@@ -194,8 +214,13 @@ class ChatModel(private val graph: Graph, val id: String) : ViewModel() {
 
     init {
         val unread = repo.chat(id)?.unread ?: 0
-        if (unread > 0) viewModelScope.launch { newest = repo.db.messages().recent(id, unread).lastOrNull { !it.mine }?.id ?: "" }
+        if (unread > 0) viewModelScope.launch { mark(repo.db.messages().recent(id, unread)) }
     }
+
+    private fun mark(list: List<Message>) { val new = list.filter { !it.mine && it.sender != SYS }; val first = new.lastOrNull() ?: return; newest = first.id; missed = new.size; missedAt = first.ts }
+    /** Nook was in the background with this chat open. Whatever came in since [ts] is new. */
+    fun cameBack(ts: Long) = viewModelScope.launch { mark(repo.db.messages().recent(id, 60).filter { it.ts > ts }) }
+    fun caughtUp() { newest = ""; missed = 0 }
 
     fun older() { if ((messages.value?.size ?: 0) >= limit.value) limit.value += 80 }
 
@@ -212,7 +237,7 @@ class ChatModel(private val graph: Graph, val id: String) : ViewModel() {
         if (t.isEmpty() && with == null) return
         graph.engine.send(id, t, with, reply)
         reply = null
-        newest = ""
+        caughtUp()
         if (media == null && text == null) { draft = androidx.compose.ui.text.input.TextFieldValue(""); attached = null }
     }
 
@@ -274,6 +299,3 @@ fun Ui.unfriend(p: Person) = show(Sheet.Ask("Remove ${p.shown}?", "This deletes 
 fun Ui.leave(g: Group) = show(Sheet.Ask("Leave ${g.name}?", "This deletes the group and its messages from your phone.", "Leave group", true) { home(); model.run { graph.social.leave(g.id) } })
 fun Ui.accept(p: Person) { closeAll(); model.run { graph.social.accept(p.id) }; say("You and ${p.name} are friends now") }
 fun Ui.drop(p: Person) { closeAll(); model.run { graph.social.drop(p.id) }; say(if (p.relation == Relation.OUTGOING) "Request canceled" else "Request ignored") }
-
-/** Lantern chats cool down over six hours in the list, and over 40 minutes inside a chat. */
-fun heat(ts: Long, now: Long, over: Long = 6 * HOUR): Float = (1f - (now - ts).toFloat() / over).coerceIn(0f, 1f)

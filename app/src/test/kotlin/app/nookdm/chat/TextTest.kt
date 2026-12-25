@@ -48,9 +48,21 @@ class TextTest {
         assertNull(planFrom("do you have an exam tomorrow?", now)); assertNull(planFrom("the exam yesterday was awful", now))
     }
 
-    @Test fun `every version has notes and the newest one is this one`() { assertEquals(BuildConfig.VERSION_NAME, CHANGELOG.first().first); assertEquals("3.0.0", BuildConfig.VERSION_NAME); assertTrue(CHANGELOG.all { it.second.isNotEmpty() }) }
+    @Test fun `every version has notes and the newest one is this one`() { assertEquals(BuildConfig.VERSION_NAME, CHANGELOG.first().first); assertEquals("3.1.0", BuildConfig.VERSION_NAME); assertTrue(CHANGELOG.all { it.second.isNotEmpty() }) }
 
     @Test fun `presence follows the week and sleep`() {
         for (r in World.personas) { val p = Demo.person("x${r.id}", r.id, "X").copy(onlineUntil = 0); for (h in 0 until 168 step 3) { val t = now + h * 3_600_000L; val pr = Life.presence(p, t); assertTrue(pr.status in setOf("online", "idle", "dnd", "offline")); assertTrue(Life.mood(p, t) in 0.0..100.0); assertTrue(Life.energy(p, t) in 0..100) } }
+    }
+
+    @Test fun `names look like names, and usernames stay what they were`() {
+        val all = World.personas.flatMap { r -> World.data.countries.map { c -> localIdentity(r, c) } }
+        for (i in all) { assertTrue(i.name, i.name.isNotBlank() && i.name.length <= 32); assertEquals(i.username, cleanUsername(i.username)) }
+        assertTrue("some just use their username", all.any { it.name == it.username }); assertTrue("some write it their own way", all.any { i -> i.name.any { it.code > 0x370 } }); assertTrue("most are plain", all.count { i -> i.name.all { it.isLetter() } } > all.size / 2)
+    }
+
+    @Test fun `the typing line names one or two people and counts the rest`() {
+        val ids = listOf("maya", "theo", "rin"); val g = app.nookdm.chat.data.Group("gc", "gc", ids, "maya", now)
+        fun line(vararg who: String) = app.nookdm.chat.ui.Snap(people = ids.associateWith { Demo.person(it, "chess", it) }, groups = mapOf("gc" to g), live = mapOf("gc" to Live(who.toList()))).typingLine(g)
+        assertEquals("", line()); assertEquals("maya is typing...", line("maya")); assertEquals("maya and theo are typing...", line("maya", "theo")); assertEquals("Several people are typing...", line("maya", "theo", "rin"))
     }
 }

@@ -31,18 +31,17 @@ object Demo {
             add(m("maya", "maya", "the one i sent you like a month ago. you said it looked impossible and then you made fun of my click pattern for ten minutes")); val asked = m("maya", ME, "you deserved that") { copy(reactions = listOf(Reaction("💀", listOf("maya")))) }; add(asked)
             add(m("maya", "maya", "rude", 60_000) { copy(reply = Reply(asked.id, ME, asked.text), edited = true) }); add(m("maya", "maya", "", 20_000, Media(Media.VOICE, title = "okay but listen, listen, I was SO tired and it still happened", w = 14)))
             add(m("maya", ME, "😭😭", 60_000)); add(m("maya", ME, "send the video"))
-            add(m("maya", "maya", "", 50_000, Media(Media.MUSIC, title = "Midnight City", by = "M83"))); add(m("maya", "maya", "cant send a pic rn, my phone is at 4%", 30_000) { copy(pinned = true) })
+            add(m("maya", "maya", "", 50_000, Media(Media.MUSIC, title = "Midnight City", by = "M83"))); add(m("maya", "maya", "ok watch this", 30_000, Media(Media.LINK, title = "93% fail then GG, live reaction", by = "maya clips", kind = "YouTube", w = 214))); add(m("maya", "maya", "cant send a pic rn, my phone is at 4%", 30_000) { copy(pinned = true) })
             t = now - 5 * HOUR
             add(m("theo", ME, "how was practice")); add(m("theo", "theo", "Long. Good though")); add(m("theo", ME, "🎸", 60_000) { copy(reactions = listOf(Reaction("❤️", listOf("theo")))) })
             t = now - 3 * DAY; add(m("rin", "rin", "lol")); t = now - 2 * HOUR; add(m("jonah", "jonah", "just got off. my feet are gone")); add(m("jonah", "jonah", "", 1000) { copy(deleted = true) })
             t = now - 12 * MINUTE; add(m("gc", SYS, "Maya added you to the group.")); add(m("gc", "theo", "who named it this")); add(m("gc", "maya", "me and im not sorry")); add(m("gc", "maya", "**proud** actually")); add(m("gc", ME, "it's perfect", 60_000)); add(m("gc", "rin", "k", 60_000))
         }
-        return Backup(
+        return Backup(worlds = listOf(AccountData(
             people = listOf(a, b, c, d, r), groups = listOf(g), links = listOf(Link("maya", "theo"), Link("maya", "rin")), messages = list,
             memories = listOf(Memory(0, "maya", "facts", "They have an older sister.", now), Memory(0, "maya", "inside_jokes", "The click pattern thing.", now)), plans = listOf(Plan(0, "maya", "i have an exam tomorrow", now + 20 * HOUR)),
             lore = listOf(Lore(0, now, "maya", "theo", "Maya and Theo argued about pineapple.")), owned = listOf("deco:arc", "banner:aurora", "plate:magma"),
-            prefs = Prefs(me = Profile("Sam", "samwise", "they/them", "hi 👋 I like *quiet* games", "eating toast", deco = "arc", banner = "aurora", plate = "magma", badges = listOf("bolt", "coffee"), created = now - 90 * DAY), settings = Settings(theme = theme, pings = false, autosave = false), lastSeenVersion = BuildConfig.VERSION_NAME, restoreChecked = true, lastRoll = java.time.LocalDate.now().toString(), lastLore = now),
-            keys = if (withKeys) ApiKeys(gemini = "test-gemini", klipy = "test-klipy") else null,
-        )
+            prefs = Prefs(me = Profile("Sam", "samwise", "they/them", "hi 👋 I like *quiet* games", "eating toast", deco = "arc", banner = "aurora", plate = "magma", badges = listOf("bolt", "coffee"), created = now - 90 * DAY), settings = Settings(theme = theme, pings = false), lastRoll = java.time.LocalDate.now().toString(), lastLore = now),
+        )), keys = if (withKeys) ApiKeys(gemini = "test-gemini", klipy = "test-klipy") else null)
     }
 }

@@ -65,6 +65,7 @@ object Life {
     private fun clockAsleep(p: Person, ts: Long) = night(p, ts)?.let { it.at >= it.bed && it.at < it.wake } ?: false
 
     fun sleep(p: Person, ts: Long): Sleep {
+        if (Dev.awake) return Sleep.AWAKE
         if (ts < p.wokenUntil) return Sleep.SLEEPY
         if (ts < p.gnUntil) return Sleep.ASLEEP
         val n = night(p, ts) ?: return Sleep.AWAKE
@@ -98,6 +99,7 @@ object Life {
 
     /** What they are tied up with right now, or an empty string. */
     fun busy(p: Person, ts: Long): String {
+        if (Dev.awake) return ""
         val job = p.role
         val (from, to) = World.data.jobs.getValue(job.job)
         val h = hour(p, ts)
@@ -121,12 +123,14 @@ object Life {
     }
 
     fun mood(p: Person, ts: Long): Double {
+        Dev.mood(p.id)?.let { return it }
         val e = event(p, ts)
         val m = 60 + (p.mood - 60) * exp(-(ts - p.moodTs).coerceAtLeast(0) / (18.0 * HOUR))
         return (m + (if (e == null) 0 else if (e.id == "good") 12 else -8) - (if (offDay(p, ts) != null) 22 else 0) + (if (holiday(p, ts)?.off == true) 6 else 0)).coerceIn(0.0, 100.0)
     }
 
     fun energy(p: Person, ts: Long): Int {
+        Dev.energy(p.id)?.let { return it }
         val s = sleep(p, ts)
         if (s == Sleep.ASLEEP) return 6
         val awake = (hour(p, ts) - p.wake % 24 + 24) % 24
@@ -146,7 +150,7 @@ object Life {
         val r = hash("${p.id}$slot")
         if (s == Sleep.ASLEEP) return Presence(if (r < .08) "idle" else "offline")
         val cutOff = p.afkWhy == "battery" || p.afkWhy == "wifi"
-        if (now < p.afkUntil) return if (cutOff) Presence("offline") else Presence("idle", "brb")
+        if (now < p.afkUntil && !Dev.awake) return if (cutOff) Presence("offline") else Presence("idle", "brb")
         val b = busy(p, now)
         val ev = event(p, now)
         var status = when {
@@ -154,7 +158,7 @@ object Life {
             b.isNotEmpty() -> if (r < .3) "online" else if (r < .55) "idle" else if (r < .8) "dnd" else "offline"
             else -> if (r < .62) "online" else if (r < .8) "idle" else if (r < .87) "dnd" else "offline"
         }
-        if (now < p.onlineUntil && status != "dnd") status = "online"
+        if (now < p.onlineUntil && status != "dnd" || Dev.awake) status = "online"
         if (status == "offline") return Presence(status)
         var rich: Rich? = null
         if (b.isEmpty()) {
@@ -175,16 +179,36 @@ object Life {
                 } else rich = Rich(mapOf("p" to "Playing", "l" to "Listening to", "w" to "Watching").getValue(verb), name, start)
             }
         }
+        // A custom status can be left empty, and then there is nothing under the name.
         val text = when {
             b.isNotEmpty() -> b.replaceFirstChar { it.uppercase() }
             ev != null && hash("${p.id}e${slot / 8}") < .55 -> ev.status
             p.custom.isNotEmpty() -> p.custom
-            hash("${p.id}c${slot / 6}") < .45 -> p.role.acts.filter { a -> OUT.none { it in a } }.let { if (it.isEmpty()) "" else it.pick(hash("${p.id}t${slot / 6}")) }
             else -> ""
         }
         return Presence(status, text, rich)
     }
     private val OUT = listOf("class", "shift", "work", "at the", "on set")
+
+    /** A few throwaway words for how they are right now, or nothing. */
+    fun custom(p: Person, now: Long): String {
+        val s = World.data.statuses
+        val h = hour(p, now)
+        fun from(k: String) = s.getValue(k).pick()
+        val doing = p.role.acts.filter { a -> OUT.none { it in a } }
+        return when {
+            sleep(p, now) != Sleep.AWAKE || energy(p, now) < 28 -> if (chance(.3)) "" else from(if (h < 4 && chance(.5)) "night" else "tired")
+            chance(.3) -> ""
+            mood(p, now) < 42 -> from("low")
+            busy(p, now).isNotEmpty() -> from("busy")
+            h >= 5 && h < 10 && chance(.5) -> from("morning")
+            (h >= 23 || h < 4) && chance(.5) -> from("night")
+            chance(.22) -> from("lyrics")
+            mood(p, now) > 72 && chance(.5) -> from("good")
+            doing.isNotEmpty() && chance(.45) -> doing.pick()
+            else -> from("bored")
+        }
+    }
 
     /** When a stranger gets round to answering a friend request. Closed off people take their time. */
     fun answerTime(p: Person, from: Long): Long {

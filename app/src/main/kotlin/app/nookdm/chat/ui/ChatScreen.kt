@@ -8,6 +8,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,9 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,7 +49,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -64,9 +64,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -90,6 +92,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -104,6 +107,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.nookdm.chat.data.Chat
@@ -116,13 +120,16 @@ import app.nookdm.chat.data.Person
 import app.nookdm.chat.data.SYS
 import app.nookdm.chat.engine.Catalog
 import app.nookdm.chat.engine.Emoji
-import app.nookdm.chat.engine.STATUS_NAME
-import app.nookdm.chat.engine.World
 import app.nookdm.chat.engine.Track
+import app.nookdm.chat.engine.World
 import app.nookdm.chat.engine.hash
 import coil3.compose.AsyncImage
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** One line of the log. The list runs newest first. */
@@ -134,20 +141,23 @@ private sealed interface Entry {
     data object New : Entry { override val key = "new" }
     data object Typing : Entry { override val key = "typing" }
     data object Failed : Entry { override val key = "failed" }
-    data class Seen(val text: String) : Entry { override val key = "seen" }
+    data class Seen(val m: Message) : Entry { override val key = "seen" }
     data object Start : Entry { override val key = "start" }
 }
 
-private fun breaks(old: Message?, new: Message?, newest: String) = old == null || new == null || old.sender != new.sender || new.ts - old.ts > 7 * MINUTE || new.reply != null || new.id == newest || Clock.day(old.ts) != Clock.day(new.ts)
+/** How long someone can go on under one name and picture. Discord allows seven minutes, the others five. */
+private fun span(theme: String) = if (theme == "discord") 7 * MINUTE else 5 * MINUTE
 
-private fun entries(list: List<Message>, c: Chat, whole: Boolean, newest: String, typing: Boolean, failed: Boolean, theme: String): List<Entry> = buildList {
+private fun breaks(old: Message?, new: Message?, newest: String, theme: String) = old == null || new == null || old.sender != new.sender || new.ts - old.ts > span(theme) || theme == "discord" && new.reply != null || new.id == newest || Clock.day(old.ts) != Clock.day(new.ts)
+
+private fun entries(list: List<Message>, whole: Boolean, newest: String, typing: Boolean, failed: Boolean, theme: String): List<Entry> = buildList {
     if (failed) add(Entry.Failed)
     if (typing) add(Entry.Typing)
     val top = list.firstOrNull()
-    if (top?.mine == true && !failed) { val read = c.seenTs >= top.ts; if (theme == "imessage") add(Entry.Seen(if (read) "Read ${Clock.time(c.seenTs)}" else "Delivered")) else if (read && theme in setOf("discord", "slack", "lantern")) add(Entry.Seen("Seen")) }
+    if (top?.mine == true && !failed && theme == "discord") add(Entry.Seen(top))
     for ((i, m) in list.withIndex()) {
         val older = list.getOrNull(i + 1)
-        add(if (m.sender == SYS) Entry.Sys(m) else Entry.Msg(m, breaks(older, m, newest), breaks(m, list.getOrNull(i - 1), newest)))
+        add(if (m.sender == SYS) Entry.Sys(m) else Entry.Msg(m, breaks(older, m, newest, theme), breaks(m, list.getOrNull(i - 1), newest, theme)))
         if (m.id == newest) add(Entry.New)
         if (older == null && whole || older != null && Clock.day(older.ts) != Clock.day(m.ts)) add(Entry.Day(m.ts))
     }
@@ -162,121 +172,182 @@ fun ChatScreen(id: String, jumpTo: String) {
     if (c == null) { LaunchedEffect(x.loaded) { if (x.loaded) u.back() }; Box(Modifier.fillMaxSize().background(s.chat)); return }
     DisposableEffect(id) { u.graph.show(id); onDispose { u.graph.hide(id) } }
     LaunchedEffect(jumpTo) { if (jumpTo.isNotEmpty()) vm.jump(jumpTo) }
+    // What comes in while Nook is in the background counts as new when you're back.
+    var left by rememberSaveable { mutableLongStateOf(0L) }
+    LifecycleResumeEffect(id) { if (left > 0) vm.cameBack(left); left = 0; onPauseOrDispose { left = System.currentTimeMillis() } }
     val messages by vm.messages.collectAsStateWithLifecycle()
     val total by vm.total.collectAsStateWithLifecycle()
     val pinned by vm.pinned.collectAsStateWithLifecycle()
-    val typing = x.typing(id); val error = x.live[id]?.error
+    val typers = x.typers(id); val error = x.live[id]?.error
     val list = messages.orEmpty()
-    val rows = remember(messages, c.seenTs, c.title, total, vm.newest, typing.isNotEmpty(), error != null, s.id) { if (messages == null) emptyList() else entries(list, c, list.size >= total, vm.newest, typing.isNotEmpty() && !s.flat, error != null, s.id) }
+    // Signal shows dots as a bubble, Discord above the message box and Telegram under the name.
+    val bubble = typers.isNotEmpty() && s.id == "signal"
+    val rows = remember(messages, total, vm.newest, bubble, error != null, s.id) { if (messages == null) emptyList() else entries(list, list.size >= total, vm.newest, bubble, error != null, s.id) }
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
     var flash by remember { mutableStateOf("") }
     val target = vm.target
     var height by remember { mutableIntStateOf(0) }
     LaunchedEffect(target, rows) {
         if (target.isEmpty()) return@LaunchedEffect
         val i = rows.indexOfFirst { it.key == target }
-        if (i >= 0) { state.scrollToItem(i, -height / 2); flash = target; vm.target = "" }
+        if (i < 0) return@LaunchedEffect
+        // Far away it jumps close first, so the last stretch can glide.
+        if (abs(i - state.firstVisibleItemIndex) > 30) state.scrollToItem(i, -height / 2)
+        state.animateScrollToItem(i, -height / 2); flash = target; vm.target = ""
     }
     // Stay at the bottom when something new arrives, unless you scrolled up to read.
     val newestKey = list.firstOrNull()?.id
-    LaunchedEffect(newestKey, typing, error) { if (target.isEmpty() && (state.firstVisibleItemIndex <= 2 || list.firstOrNull()?.mine == true && newestKey != null && System.currentTimeMillis() - list.first().ts < 1500)) state.animateScrollToItem(0) }
+    var known by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(newestKey, bubble, error) {
+        val first = known == null; known = newestKey
+        if (first || target.isNotEmpty()) return@LaunchedEffect
+        val sent = list.firstOrNull()?.let { it.mine && System.currentTimeMillis() - it.ts < 1500 } == true
+        if (state.firstVisibleItemIndex > 2 && !sent) return@LaunchedEffect
+        if (state.firstVisibleItemIndex > 20) state.scrollToItem(12)
+        state.animateScrollToItem(0)
+    }
     LaunchedEffect(state) { snapshotFlow { state.layoutInfo.run { totalItemsCount > 0 && (visibleItemsInfo.lastOrNull()?.index ?: 0) > totalItemsCount - 25 } }.collect { if (it) vm.older() } }
-    val away by remember { derivedStateOf { state.firstVisibleItemIndex > 6 } }
+    val away by remember { derivedStateOf { state.firstVisibleItemIndex > 4 } }
+    val atEnd by remember { derivedStateOf { state.firstVisibleItemIndex <= 1 } }
+    val lineSeen by remember { derivedStateOf { state.layoutInfo.visibleItemsInfo.any { it.key == "new" } } }
+    // Opening a chat with a lot to catch up on starts at the first message you missed. Discord offers a bar for that instead.
+    var opened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(vm.newest, rows.isEmpty()) {
+        if (opened || rows.isEmpty() || vm.newest.isEmpty()) return@LaunchedEffect
+        opened = true
+        val i = rows.indexOfFirst { it.key == "new" }
+        if (!s.flat && jumpTo.isEmpty() && vm.missed > 7 && i > 0) state.scrollToItem(i, -(height * .72f).toInt())
+    }
+    // Once you have seen the line and are at the end, it fades away.
+    LaunchedEffect(vm.newest, lineSeen, atEnd) { if (vm.newest.isNotEmpty() && lineSeen && atEnd) { delay(6000); vm.caughtUp() } }
+    // What came in below while you were reading further up.
+    var readTo by rememberSaveable { mutableLongStateOf(Long.MAX_VALUE) }
+    LaunchedEffect(atEnd, newestKey) { if (atEnd && list.isNotEmpty()) readTo = list.first().ts }
+    val below = remember(messages, readTo) { list.count { !it.mine && it.sender != SYS && it.ts > readTo } }
     BackHandler(vm.picker.isNotEmpty() || vm.finding) { if (vm.picker.isNotEmpty()) vm.picker = "" else vm.find(false) }
 
-    val log: @Composable (Modifier, PaddingValues) -> Unit = { modifier, pad ->
-        LazyColumn(modifier.onSizeChanged { height = it.height }, state, contentPadding = pad, reverseLayout = true) {
+    val log: @Composable (PaddingValues) -> Unit = { pad ->
+        val motion = LocalMotion.current
+        LazyColumn(Modifier.fillMaxSize().onSizeChanged { height = it.height }, state, contentPadding = pad, reverseLayout = true) {
             items(rows, { it.key }, { it::class }) { e ->
-                when (e) {
-                    is Entry.Msg -> MessageRow(e.m, c, e.first, e.last, flash == e.m.id, { flash = "" }, vm)
-                    is Entry.Sys -> SystemLine(e.m)
-                    is Entry.Day -> DayLine(Clock.long(e.ts))
-                    Entry.New -> DayLine("New messages", true)
-                    Entry.Typing -> TypingBubble(c is Group)
-                    is Entry.Seen -> Txt(e.text, Modifier.fillMaxWidth().padding(start = if (s.flat) 72.dp else 16.dp, end = 16.dp, top = 3.dp), 11.5f, s.muted, FontWeight.Medium, align = if (s.flat) TextAlign.Start else TextAlign.End)
-                    Entry.Failed -> if (error != null) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).background(Danger.copy(alpha = .14f), RoundedCornerShape(12.dp)).padding(12.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-                        Txt(error.message ?: "Something went wrong.", Modifier.weight(1f), 14f, s.bright)
-                        if (error.code in setOf("nokey", "badkey", "nomodel")) Btn("Settings", tone = Tone.SOFT, small = true) { u.page("keys") }
-                        Btn("Retry", small = true) { u.graph.engine.retry(id) }
+                Box(if (motion) Modifier.animateItem(fadeInSpec = if (e is Entry.Msg) null else tween(220), placementSpec = spring(1f, 700f), fadeOutSpec = tween(220)) else Modifier) {
+                    when (e) {
+                        is Entry.Msg -> MessageRow(e.m, c, e.first, e.last, flash == e.m.id, { flash = "" }, vm)
+                        is Entry.Sys -> SystemLine(e.m)
+                        is Entry.Day -> DayLine(Clock.header(e.ts, x.now, s.id))
+                        Entry.New -> NewLine(vm.missed)
+                        Entry.Typing -> TypingBubble(c, typers)
+                        is Entry.Seen -> SeenLine(e.m, c)
+                        Entry.Failed -> if (error != null) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).background(Danger.copy(alpha = .16f), RoundedCornerShape(14.dp)).padding(12.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                            Txt(error.message ?: "Something went wrong.", Modifier.weight(1f), 14f, s.bright)
+                            if (error.code in setOf("nokey", "badkey", "nomodel")) Btn("Settings", tone = Tone.SOFT, small = true) { u.page("keys") }
+                            Btn("Retry", small = true) { u.graph.engine.retry(id) }
+                        }
+                        Entry.Start -> ChatStart(c)
                     }
-                    Entry.Start -> ChatStart(c)
                 }
             }
         }
     }
-    val jumpButton: @Composable BoxScope.(PaddingValues) -> Unit = { pad ->
-        AnimatedVisibility(away, Modifier.align(Alignment.BottomEnd).padding(pad).padding(14.dp), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-            Box(Modifier.shadow(5.dp, CircleShape).background(s.card).clickable(onClickLabel = "Go to the newest message") { scope.launch { state.animateScrollToItem(0) } }.size(42.dp), Alignment.Center) { Icon(Ic.down2, "Newest", Modifier.size(22.dp), s.bright) }
+    val jumpButton: @Composable BoxScope.(PaddingValues, Frost?) -> Unit = { pad, frost ->
+        AnimatedVisibility(away, Modifier.align(Alignment.BottomEnd).padding(pad).padding(end = 12.dp, bottom = 10.dp), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            val shape = if (s.flat) RoundedCornerShape(14.dp) else CircleShape
+            Box(Modifier.padding(top = 9.dp)) {
+                val skin = if (frost != null) Modifier.glass(frost, shape) else Modifier.shadow(6.dp, shape).background(if (s.flat) s.input else s.card, shape).border(1.dp, s.hover, shape)
+                Box(skin.clip(shape).clickable(onClickLabel = "Go to the newest message") { u.tick(); scope.launch { if (state.firstVisibleItemIndex > 30) state.scrollToItem(20); state.animateScrollToItem(0) } }.size(42.dp), Alignment.Center) { Icon(Ic.down2, "Jump to bottom", Modifier.size(23.dp), s.bright) }
+                Count(below, Modifier.align(Alignment.TopCenter).offset(y = (-9).dp))
+            }
         }
     }
 
-    if (s.id == "imessage") {
-        // Messages run underneath both bars, which blur them.
-        val frost = rememberFrost()
+    if (s.nav == Nav.GLASS) {
+        // Messages run underneath the floating bars, which blur them.
+        val frost = rememberFrost(); val density = LocalDensity.current
         var top by remember { mutableIntStateOf(0) }; var bottom by remember { mutableIntStateOf(0) }
-        val pad = with(density) { PaddingValues(top = top.toDp() + 8.dp, bottom = bottom.toDp() + 8.dp) }
+        val pad = with(density) { PaddingValues(top = top.toDp() + 6.dp, bottom = bottom.toDp() + 4.dp) }
         Box(Modifier.fillMaxSize().background(s.chat)) {
-            Box(Modifier.fillMaxSize().frostSource(frost).background(s.chat)) { log(Modifier.fillMaxSize(), pad) }
-            Column(Modifier.onSizeChanged { top = it.height }.frosted(frost, s.header)) { Header(c, vm, typing, pinned.isNotEmpty()); if (vm.finding) FindBar(vm); Line() }
-            jumpButton(pad)
-            Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { bottom = it.height }.frosted(frost, Color.Black)) { Composer(c, vm) }
+            Box(Modifier.fillMaxSize().frostSource(frost).wallpaper(x.settings.wallpaper)) { log(pad) }
+            Column(Modifier.onSizeChanged { top = it.height }) { GlassHeader(c, vm, pinned.isNotEmpty(), frost); if (vm.finding) Box(Modifier.padding(horizontal = 8.dp).glass(frost, RoundedCornerShape(24.dp), .8f)) { FindBar(vm) } }
+            jumpButton(PaddingValues(bottom = pad.calculateBottomPadding()), frost)
+            Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { bottom = it.height }) { Composer(c, vm, frost) }
         }
     } else Column(Modifier.fillMaxSize().background(s.chat)) {
-        Header(c, vm, typing, pinned.isNotEmpty())
+        Header(c, vm, pinned.isNotEmpty())
         if (vm.finding) FindBar(vm)
-        Box(Modifier.weight(1f).wallpaper(x.settings.wallpaper)) { log(Modifier.fillMaxSize(), PaddingValues(vertical = 8.dp)); jumpButton(PaddingValues()) }
-        if (s.flat && typing.isNotEmpty()) Row(Modifier.padding(horizontal = 16.dp, vertical = 3.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) { Dots(s.soft, 5.dp); Txt("**${x.name(typing)}** is typing...", size = 13f, color = s.soft, lines = 1, rich = true) }
-        Composer(c, vm)
+        Box(Modifier.weight(1f)) {
+            log(PaddingValues(vertical = 8.dp)); jumpButton(PaddingValues(), null)
+            if (s.flat) androidx.compose.animation.AnimatedVisibility(vm.newest.isNotEmpty() && vm.missed > 1 && !lineSeen, enter = fadeIn(), exit = fadeOut()) {
+                Row(Modifier.fillMaxWidth().background(s.accent).clickable(onClickLabel = "Go to the first new message") { scope.launch { val i = rows.indexOfFirst { it.key == "new" }; if (i >= 0) state.animateScrollToItem(i, -(height * .8f).toInt()) } }.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt("${vm.missed} new messages since ${Clock.time(vm.missedAt)}", Modifier.weight(1f), 13f, Color.White, FontWeight.SemiBold, 1); IconBtn(Ic.x, "Mark as read", tint = Color.White, size = 18.dp, box = 40.dp) { vm.caughtUp() }
+                }
+            }
+        }
+        if (s.flat) Row(Modifier.height(if (typers.isEmpty()) 4.dp else 22.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) { if (typers.isNotEmpty()) { Dots(s.soft, 5.dp); Txt(typerText(x, typers), size = 12.5f, color = s.soft, lines = 1, rich = true) } }
+        Composer(c, vm, null)
     }
 }
 
+private fun typerText(x: Snap, t: List<String>) = when (t.size) { 1 -> "**${x.name(t[0])}** is typing..."; 2 -> "**${x.name(t[0])}** and **${x.name(t[1])}** are typing..."; else -> "Several people are typing..." }
+
 // ============================================================ the top
+/** The line under a name: who is typing, or how they are. */
 @Composable
-private fun Header(c: Chat, vm: ChatModel, typing: String, pins: Boolean) {
-    val s = skin; val u = ui; val x = snap
-    val p = c as? Person
-    val presence = p?.let { x.presence(it) }
-    val sub = when {
-        typing.isNotEmpty() -> if (c is Group) "${x.name(typing)} is typing..." else "typing..."
-        c is Group -> (listOf("You") + x.members(c).map { it.shown }).joinToString(", ")
-        presence != null && presence.status == "offline" && presence.text.isEmpty() -> "Offline, ${Clock.theirs(p, x.now)} there"
-        else -> x.line(p!!)
-    }
-    val details = { if (p != null) u.profile(p.id) else u.show(Sheet.GroupInfo(c.id)) }
-    @Composable fun Actions(tint: Color) {
-        if (pins && x.settings.showPins) IconBtn(Ic.pin, "Pinned messages", tint = tint, size = 22.dp, box = 42.dp) { u.show(Sheet.Pins(c.id)) }
-        if (x.settings.showSearch) IconBtn(Ic.search, "Search this chat", tint = tint, size = 22.dp, box = 42.dp) { vm.find(!vm.finding) }
-    }
-    @Composable fun Title(size: Float, w: FontWeight, align: TextAlign? = null) = if (p != null) Name(p, size = size, weight = w, align = align) else Txt(c.title, size = size, color = s.bright, weight = w, lines = 1, align = align)
-    val subColor = if (typing.isNotEmpty() || presence?.rich != null && s.id == "discord") Online else if (typing.isNotEmpty()) s.link else s.muted
-    if (s.id == "imessage") {
-        Box(Modifier.fillMaxWidth().statusBarsPadding().height(80.dp)) {
-            Row(Modifier.align(Alignment.CenterStart).padding(start = 6.dp).clip(CircleShape).clickable { u.back() }.padding(8.dp), Arrangement.spacedBy(3.dp), Alignment.CenterVertically) { Icon(Ic.back, "Back", Modifier.size(26.dp), s.accent); Count(x.chats.count { it.id != c.id && it.unread > 0 && !it.muted }) }
-            Column(Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).clickable(onClick = details).widthIn(max = 190.dp).padding(horizontal = 10.dp, vertical = 4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
-                ChatAvatar(c, 44.dp, ring = s.header, animate = true)
-                Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f, false)) { Title(12.5f, FontWeight.Medium, TextAlign.Center) }; Icon(Ic.next, null, Modifier.size(11.dp), s.muted) }
-            }
-            Row(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) { Actions(s.accent) }
-        }
-        return
-    }
-    Row(Modifier.fillMaxWidth().background(if (s.id == "slack") s.chat else if (s.id == "discord") s.chat else s.header).statusBarsPadding().height(if (s.id == "lantern") 66.dp else 60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconBtn(Ic.back, "Back", tint = s.bright, box = 42.dp) { u.back() }
-        Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Details", onClick = details).padding(horizontal = 5.dp, vertical = 5.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
-            val ring = if (s.flat) s.chat else s.header
-            when (s.id) { "slack" -> ChatAvatar(c, 30.dp, status = true, ring = ring); "telegram", "whatsapp" -> ChatAvatar(c, 40.dp, ring = ring, animate = true); else -> ChatAvatar(c, 36.dp, status = s.id != "signal", ring = ring, animate = true) }
+private fun under(c: Chat): String {
+    val x = snap; val typing = x.typingLine(c)
+    if (typing.isNotEmpty()) return typing
+    if (c is Group) { val on = x.members(c).count { x.presence(it).status != "offline" } + 1; return if (skin.flat) "$on Online" else "${c.members.size + 1} members, $on online" }
+    val p = c as Person; val pr = x.presence(p)
+    return if (pr.status == "offline" && pr.text.isEmpty()) (if (skin.flat) "Offline" else "Offline, ${Clock.theirs(p, x.now)} there") else x.line(p)
+}
+
+private fun Ui.details(c: Chat) { if (c is Person) profile(c.id) else show(Sheet.GroupInfo(c.id)) }
+
+@Composable
+private fun Actions(c: Chat, vm: ChatModel, pins: Boolean, tint: Color, size: androidx.compose.ui.unit.Dp = 22.dp) {
+    val u = ui; val x = snap
+    if (pins && x.settings.showPins) IconBtn(Ic.pin, "Pinned messages", tint = tint, size = size, box = 42.dp) { u.show(Sheet.Pins(c.id)) }
+    if (x.settings.showSearch) IconBtn(Ic.search, "Search this chat", tint = tint, size = size, box = 42.dp) { vm.find(!vm.finding) }
+}
+
+@Composable
+private fun ChatTitle(c: Chat, modifier: Modifier, size: Float, w: FontWeight) = if (c is Person) Name(c, modifier, size = size, weight = w) else Txt(c.title, modifier, size, skin.bright, w, 1)
+
+@Composable
+private fun Header(c: Chat, vm: ChatModel, pins: Boolean) {
+    val s = skin; val u = ui; val x = snap; val sub = under(c); val typing = x.typers(c.id).isNotEmpty(); val elsewhere = x.chats.count { it.id != c.id && it.unread > 0 && !it.muted }
+    Row(Modifier.fillMaxWidth().background(s.header).statusBarsPadding().height(if (s.flat) 58.dp else 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box { IconBtn(Ic.back, "Back", tint = s.bright, box = 44.dp) { u.back() }; if (s.flat) Count(elsewhere, Modifier.align(Alignment.BottomEnd).padding(bottom = 1.dp)) }
+        Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Details") { u.details(c) }.padding(horizontal = 6.dp, vertical = 5.dp), Arrangement.spacedBy(if (s.flat) 9.dp else 12.dp), Alignment.CenterVertically) {
+            ChatAvatar(c, if (s.flat) 32.dp else 36.dp, status = s.flat, ring = s.header, animate = true)
             Column {
-                when (s.id) { "lantern" -> Title(19f, FontWeight.ExtraBold); "slack" -> Title(17f, FontWeight.Black); "signal" -> Title(17f, FontWeight.SemiBold); else -> Title(16.5f, FontWeight.SemiBold) }
-                if (s.id == "signal") Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { if (typing.isEmpty()) Icon(Ic.lock, null, Modifier.size(11.dp), s.muted); Txt(if (typing.isNotEmpty()) sub else "Saved on this phone", size = 12f, color = s.muted, lines = 1) }
-                else if (sub.isNotEmpty()) Txt(sub, size = 12.5f, color = subColor, lines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) { ChatTitle(c, Modifier.weight(1f, false), if (s.flat) 16f else 17f, if (s.flat) FontWeight.SemiBold else FontWeight.Medium); if (s.flat) Icon(Ic.next, null, Modifier.size(13.dp), s.bright) }
+                // Signal has a lock here. Nook's version of that is where the chat is kept.
+                if (!s.flat) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { if (!typing) Icon(Ic.lock, null, Modifier.size(11.dp), s.muted); Txt(if (typing) sub else "Saved on this phone", size = 12.5f, color = s.muted, lines = 1) }
+                else if (sub.isNotEmpty()) Txt(sub, size = 12f, color = if (typing) s.bright else s.muted, lines = 1)
             }
         }
-        Actions(if (s.id == "whatsapp") Color.White else s.soft)
-        IconBtn(Ic.dots, "Details", tint = if (s.id == "whatsapp") Color.White else s.soft, size = 22.dp, box = 42.dp, onClick = details)
+        Actions(c, vm, pins, if (s.flat) s.soft else s.bright, if (s.flat) 21.dp else 23.dp)
+        if (!s.flat) IconBtn(Ic.dots, "Details", Modifier.graphicsLayer { rotationZ = 90f }, tint = s.bright, size = 22.dp, box = 42.dp) { u.details(c) }
     }
-    if (s.id in setOf("discord", "slack", "telegram")) Line()
+}
+
+/** Telegram: three pieces of glass floating over the chat. */
+@Composable
+private fun GlassHeader(c: Chat, vm: ChatModel, pins: Boolean, frost: Frost) {
+    val s = skin; val u = ui; val x = snap; val sub = under(c); val typing = x.typers(c.id).isNotEmpty()
+    val on = c is Person && x.presence(c).status == "online"
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp).height(46.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Box(Modifier.glass(frost, CircleShape).size(46.dp), Alignment.Center) { IconBtn(Ic.back, "Back", tint = s.bright, box = 46.dp) { u.back() } }
+        Row(Modifier.weight(1f).glass(frost, CircleShape).clickable(onClickLabel = "Details") { u.details(c) }.fillMaxHeight().padding(start = 5.dp, end = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            ChatAvatar(c, 36.dp, ring = s.card, animate = true, deco = false)
+            Column(Modifier.weight(1f)) {
+                ChatTitle(c, Modifier, 15.5f, FontWeight.Medium)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) { if (typing) Dots(s.link, 3.5.dp); if (sub.isNotEmpty()) Txt(if (typing) sub.removeSuffix("...") else sub.replaceFirstChar { it.lowercase() }, size = 12f, color = if (typing || on) s.link else s.soft, lines = 1) }
+            }
+        }
+        if (x.settings.showSearch || pins && x.settings.showPins) Row(Modifier.glass(frost, CircleShape).height(46.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) { Actions(c, vm, pins, s.bright, 21.dp) }
+    }
 }
 
 @Composable
@@ -285,7 +356,7 @@ private fun FindBar(vm: ChatModel) {
     var q by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Row(Modifier.fillMaxWidth().background(if (s.id == "imessage") Color.Transparent else s.header.copy(alpha = if (s.id == "slack") 0f else 1f)).padding(start = 12.dp, end = 2.dp, bottom = 7.dp, top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 2.dp, bottom = 5.dp, top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         SearchField(q, { q = it; vm.find(it) }, Modifier.weight(1f), "Search this chat", focus)
         Txt(if (vm.hits.isNotEmpty()) "${vm.hits.size - vm.hit} of ${vm.hits.size}" else if (q.isNotBlank()) "None" else "", Modifier.padding(start = 9.dp), 12.5f, s.soft)
         IconBtn(Ic.up2, "Older result", box = 38.dp, size = 20.dp, enabled = vm.hits.isNotEmpty()) { vm.step(1) }
@@ -297,74 +368,141 @@ private fun FindBar(vm: ChatModel) {
 @Composable
 private fun ChatStart(c: Chat) {
     val s = skin; val left = s.flat
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 22.dp), Arrangement.spacedBy(5.dp), if (left) Alignment.Start else Alignment.CenterHorizontally) {
-        ChatAvatar(c, 84.dp, ring = s.chat, animate = true); Spacer(Modifier.height(6.dp))
-        if (c is Person) { Name(c, size = 25f, weight = FontWeight.ExtraBold); Txt(c.username, size = 16f, color = s.soft) } else Txt(c.title, size = 25f, color = s.bright, weight = FontWeight.ExtraBold)
-        Txt(if (c is Group) "Welcome to the beginning of **${c.title}**." else "This is the beginning of your direct messages with **${c.title}**.", size = 14.5f, color = s.muted, rich = true, align = if (left) null else TextAlign.Center)
+    val card = if (s.id == "telegram") Modifier.background(Color(0xFF0B141D).copy(alpha = .55f), RoundedCornerShape(20.dp)).padding(horizontal = 22.dp, vertical = 16.dp) else Modifier
+    Box(Modifier.fillMaxWidth(), if (left) Alignment.CenterStart else Alignment.Center) {
+        Column(Modifier.padding(horizontal = if (left) 14.dp else 34.dp, vertical = 22.dp).then(card), Arrangement.spacedBy(5.dp), if (left) Alignment.Start else Alignment.CenterHorizontally) {
+            ChatAvatar(c, if (left) 76.dp else 84.dp, ring = s.chat, animate = true); Spacer(Modifier.height(6.dp))
+            if (c is Person) { Name(c, size = if (left) 24f else 22f, weight = if (left) FontWeight.ExtraBold else FontWeight.Medium); Txt(if (s.id == "telegram") "@${c.username}" else c.username, size = 15f, color = s.soft) } else Txt(c.title, size = if (left) 24f else 22f, color = s.bright, weight = if (left) FontWeight.ExtraBold else FontWeight.Medium)
+            Txt(if (c is Group) "Welcome to the beginning of **${c.title}**." else "This is the beginning of your direct messages with **${c.title}**.", size = 14f, color = s.muted, rich = true, align = if (left) null else TextAlign.Center)
+        }
     }
 }
 
 @Composable
-private fun SystemLine(m: Message) = Row(Modifier.fillMaxWidth().padding(horizontal = if (skin.flat) 26.dp else 30.dp, vertical = 7.dp), Arrangement.spacedBy(if (skin.flat) 24.dp else 7.dp, if (skin.flat) Alignment.Start else Alignment.CenterHorizontally), Alignment.CenterVertically) {
-    Icon(if ("pinned" in m.text) Ic.pin else Ic.users, null, Modifier.size(15.dp), skin.muted); Txt(m.text, Modifier.weight(1f, false), 13.5f, skin.muted, align = if (skin.flat) null else TextAlign.Center)
+private fun SystemLine(m: Message) {
+    val s = skin; val icon = if ("pinned" in m.text) Ic.pin else Ic.users
+    if (s.id == "telegram") Box(Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 5.dp), Alignment.Center) { Txt(m.text, Modifier.background(PILL, CircleShape).padding(horizontal = 11.dp, vertical = 4.dp), 13f, Color.White, FontWeight.Medium, align = TextAlign.Center) }
+    else Row(Modifier.fillMaxWidth().padding(horizontal = if (s.flat) 22.dp else 30.dp, vertical = 7.dp), Arrangement.spacedBy(if (s.flat) 22.dp else 7.dp, if (s.flat) Alignment.Start else Alignment.CenterHorizontally), Alignment.CenterVertically) { Icon(icon, null, Modifier.size(15.dp), s.muted); Txt(m.text, Modifier.weight(1f, false), if (s.flat) 14f else 13.5f, s.muted, align = if (s.flat) null else TextAlign.Center) }
 }
 
+private val PILL = Color(0xFF0B141D).copy(alpha = .62f)
+
 @Composable
-private fun DayLine(text: String, new: Boolean = false) {
+private fun DayLine(text: String) {
     val s = skin
-    val fg = if (new) (if (s.id == "discord" || s.id == "slack") Danger else s.link) else if (s.id == "slack") s.text else s.muted
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), Arrangement.Center, Alignment.CenterVertically) {
-        val line = Modifier.weight(1f).height(1.dp).background(if (new && s.flat) Danger.copy(alpha = .6f) else s.line)
-        if (s.flat) Box(line)
-        val box = when (s.id) { "slack" -> Modifier.border(1.dp, if (new) Danger else s.line, CircleShape).padding(horizontal = 13.dp, vertical = 5.dp); "whatsapp", "telegram" -> Modifier.background(if (new) s.accent else s.card.copy(alpha = .92f), RoundedCornerShape(if (s.id == "telegram") 14.dp else 9.dp)).padding(horizontal = 12.dp, vertical = 5.dp); else -> Modifier.padding(horizontal = 9.dp) }
-        Txt(text, box, if (s.flat) 12f else 12.5f, if (new && s.id in setOf("whatsapp", "telegram")) s.onAccent else fg, FontWeight.SemiBold)
-        if (s.flat) Box(line)
+    when (s.id) {
+        "discord" -> Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { val l = Modifier.weight(1f).height(1.dp).background(s.hover); Box(l); Txt(text, size = 11.5f, color = s.muted, weight = FontWeight.SemiBold); Box(l) }
+        "telegram" -> Box(Modifier.fillMaxWidth().padding(vertical = 7.dp), Alignment.Center) { Txt(text, Modifier.background(PILL, CircleShape).padding(horizontal = 11.dp, vertical = 4.dp), 13f, Color.White, FontWeight.Medium) }
+        else -> Box(Modifier.fillMaxWidth().padding(vertical = 11.dp), Alignment.Center) { Txt(text, size = 12.5f, color = s.muted, weight = FontWeight.Medium) }
     }
 }
 
+/** Above the first message you missed. */
 @Composable
-private fun TypingBubble(group: Boolean) = Box(Modifier.padding(start = if (group) 50.dp else 14.dp, top = 8.dp, bottom = 2.dp)) { Box(Modifier.background(skin.them, BubbleShape(skin.id, false, true, true)).padding(horizontal = 14.dp, vertical = 13.dp)) { Dots(skin.soft) } }
+private fun NewLine(n: Int) {
+    val s = skin
+    when (s.id) {
+        "discord" -> Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { val l = Modifier.weight(1f).height(1.dp).background(Danger.copy(alpha = .55f)); Box(l); Txt("NEW MESSAGES", size = 10.5f, color = Danger, weight = FontWeight.Bold); Box(l) }
+        "telegram" -> Box(Modifier.fillMaxWidth().padding(vertical = 7.dp).background(PILL).padding(vertical = 5.dp), Alignment.Center) { Txt("Unread Messages", size = 13.5f, color = s.link, weight = FontWeight.Medium) }
+        else -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { val l = Modifier.weight(1f).height(1.dp).background(s.button); Box(l); Txt(if (n == 1) "1 unread message" else "$n unread messages", size = 13f, color = s.text, weight = FontWeight.Medium); Box(l) }
+    }
+}
+
+/** Discord has no ticks, so the state of your last message stands under it. */
+@Composable
+private fun SeenLine(m: Message, c: Chat) { val step = stepOf(m, c); Txt(if (step == Step.READ) "Seen" else step.label, Modifier.padding(start = 60.dp, top = 2.dp), 11f, skin.muted, FontWeight.Medium) }
+
+@Composable
+private fun TypingBubble(c: Chat, who: List<String>) = Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+    val x = snap
+    if (c is Group) Row(horizontalArrangement = Arrangement.spacedBy((-14).dp)) { for (w in who.take(3)) Box(Modifier.background(skin.chat, CircleShape).padding(1.5.dp)) { Avatar(x.wearer(w), 28.dp, deco = false) } }
+    Box(Modifier.background(skin.them, BubbleShape(skin.id, false, true, true)).padding(horizontal = 14.dp, vertical = 13.dp)) { Dots(skin.soft) }
+}
 
 // ============================================================ one message
+/** Follows the finger for a while and then gives less and less, up to [max]. */
+private fun stretch(raw: Float, at: Float, max: Float): Float { val a = abs(raw); return sign(raw) * if (a <= at) a else min(at + (a - at) * .3f, max) }
+
+/**
+ * Pull a message sideways to answer it. The offset is plain state that only the finger changes while it is down.
+ * However the finger leaves, be it a release, a fling, another gesture taking over or the row going away, one spring
+ * takes the message back to where it was, and it ends at exactly zero.
+ */
+@Composable
+private fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @Composable () -> Unit) {
+    val s = skin; val u = ui; val scope = rememberCoroutineScope(); val reply by rememberUpdatedState(onReply); val can by rememberUpdatedState(enabled)
+    var pull by remember { mutableFloatStateOf(0f) }
+    var held by remember { mutableStateOf(false) }
+    var armed by remember { mutableStateOf(false) }
+    var home by remember { mutableStateOf<Job?>(null) }
+    val out by remember { derivedStateOf { pull != 0f } }
+    val at = with(LocalDensity.current) { 52.dp.toPx() }; val max = at * 1.35f
+    fun release() {
+        held = false; home?.cancel()
+        if (pull == 0f) { armed = false; return }
+        home = scope.launch { try { animate(pull, 0f, 0f, spring(.82f, 520f)) { v, _ -> if (!held) pull = v } } finally { if (!held) { pull = 0f; armed = false } } }
+    }
+    Box(
+        Modifier.fillMaxWidth().pointerInput(at) {
+            var raw = 0f
+            try {
+                detectHorizontalDragGestures(
+                    onDragStart = { held = true; home?.cancel(); raw = pull; armed = abs(pull) >= at },
+                    onDragEnd = { if (armed && can) reply(); release() },
+                    onDragCancel = { release() },
+                ) { change, by ->
+                    if (!can) return@detectHorizontalDragGestures
+                    change.consume(); raw += by; pull = stretch(raw, at, max)
+                    val over = abs(pull) >= at
+                    if (over != armed) { armed = over; if (over) u.tick() }
+                }
+            } finally { release() }
+        },
+    ) {
+        if (out) {
+            val pop by animateFloatAsState(if (armed) 1f else .78f, spring(.5f, 900f), label = "reply")
+            Box(
+                Modifier.align(if (pull > 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 12.dp).graphicsLayer { val k = (abs(pull) / at).coerceIn(0f, 1f); alpha = k; scaleX = k * pop; scaleY = k * pop }.size(32.dp).background(if (s.flat || armed) s.button else PILL, CircleShape),
+                Alignment.Center,
+            ) { Icon(Ic.reply, null, Modifier.size(18.dp), Color.White) }
+        }
+        Box(Modifier.offset { IntOffset(pull.roundToInt(), 0) }) { content() }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageRow(m: Message, c: Chat, first: Boolean, last: Boolean, flash: Boolean, flashed: () -> Unit, vm: ChatModel) {
-    val s = skin; val u = ui; val x = snap; val scope = rememberCoroutineScope()
-    val pull = remember { Animatable(0f) }
-    val far = with(LocalDensity.current) { 64.dp.toPx() }
+    val s = skin; val u = ui; val x = snap
     val glow = remember { Animatable(0f) }
-    LaunchedEffect(flash) { if (flash) { glow.snapTo(1f); glow.animateTo(0f, tween(1500)); flashed() } }
+    LaunchedEffect(flash) { if (flash) { glow.snapTo(1f); delay(350); glow.animateTo(0f, tween(1100)); flashed() } }
     val sender = x.wearer(m.sender)
     val compact = x.settings.compact
-    val reply = { if (!m.deleted) { vm.answer(m); u.buzz(12) } }
+    val reply = { if (!m.deleted) vm.answer(m) }
     val hold = Modifier.combinedClickable(remember { MutableInteractionSource() }, null, onLongClickLabel = "Message options", onLongClick = { if (!m.deleted) { u.buzz(12); u.show(Sheet.MessageMenu(m, reply)) } }) {}
-    Box(
-        Modifier.fillMaxWidth().drawBehind { if (glow.value > 0) drawRect(s.accent.copy(alpha = .3f * glow.value)) }
-            .draggable(rememberDraggableState { d -> scope.launch { pull.snapTo((pull.value + d * .55f).coerceIn(if (s.id == "discord" || s.id == "imessage") 0f else -far, far)) } }, Orientation.Horizontal, onDragStopped = { if (kotlin.math.abs(pull.value) > far * .7f) reply(); pull.animateTo(0f) }),
-    ) {
-        if (pull.value != 0f) Icon(Ic.reply, null, Modifier.align(if (pull.value > 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 14.dp).size(22.dp).alpha((kotlin.math.abs(pull.value) / far).coerceIn(0f, 1f)), s.link)
-        Box(Modifier.offset { IntOffset(pull.value.roundToInt(), 0) }) {
-            if (s.flat) FlatMessage(m, c, sender, first, compact, hold) else BubbleMessage(m, c, first, last, compact, hold)
-        }
+    Box(Modifier.drawBehind { if (glow.value > 0) drawRect(s.accent.copy(alpha = .28f * glow.value)) }) {
+        SwipeToReply(!m.deleted, reply) { if (s.flat) FlatMessage(m, c, sender, first, compact, hold) else BubbleMessage(m, c, first, last, compact, hold) }
     }
 }
 
 @Composable
 private fun FlatMessage(m: Message, c: Chat, sender: app.nookdm.chat.data.Wearer?, first: Boolean, compact: Boolean, hold: Modifier) {
-    val s = skin; val u = ui; val x = snap; val slack = s.id == "slack"
-    val side = if (slack) 36.dp else 40.dp
-    Column(Modifier.fillMaxWidth().background(if (m.pinned) Idle.copy(alpha = .07f) else Color.Transparent).then(hold).padding(start = 14.dp, end = 14.dp, top = if (first) (if (compact) 7.dp else if (slack) 9.dp else 14.dp) else (if (compact) 0.dp else 2.dp), bottom = if (compact) 0.dp else 2.dp)) {
-        if (m.reply != null) Row(Modifier.padding(start = if (compact) 6.dp else 20.dp, bottom = 3.dp).clickable { u.jumpTo?.invoke(m.reply.id) }, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-            Canvas(Modifier.size(28.dp, 10.dp)) { val r = 6.dp.toPx(); drawPath(Path().apply { moveTo(0f, size.height + 3.dp.toPx()); lineTo(0f, size.height / 2 + r); quadraticTo(0f, size.height / 2, r, size.height / 2); lineTo(size.width, size.height / 2) }, s.button, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round)) }
-            Avatar(x.wearer(m.reply.sender), 17.dp, deco = false); Txt(x.name(m.reply.sender), size = 13f, color = s.soft, weight = FontWeight.SemiBold, lines = 1); Txt(m.reply.text, Modifier.weight(1f, false), 13f, s.muted, lines = 1)
+    val s = skin; val u = ui; val x = snap
+    // Discord marks messages that are meant for you.
+    val forMe = c is Group && !m.mine && !m.deleted && (m.reply?.sender == ME || remember(m.text, x.me.username) { m.text.contains("@${x.me.username}", true) || m.text.contains("@${x.me.name}", true) })
+    val sending = m.mine && stepOf(m, c) == Step.SENDING
+    Column(Modifier.fillMaxWidth().padding(top = if (first) (if (compact) 6.dp else 11.dp) else 0.dp).background(if (forMe) Color(0xFF1B1300) else if (m.pinned) Color(0xFF12100A) else Color.Transparent).drawBehind { if (forMe) drawRect(Color(0xFFEFB233), size = Size(2.dp.toPx(), size.height)) }.then(hold).padding(start = 10.dp, end = 14.dp, top = if (compact) 0.dp else 1.5.dp, bottom = if (compact) 0.dp else 1.5.dp).alpha(if (sending) .55f else 1f)) {
+        if (m.reply != null) Row(Modifier.padding(start = if (compact) 4.dp else 19.dp, bottom = 2.dp).fillMaxWidth().clickable { u.jumpTo?.invoke(m.reply.id) }, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+            Canvas(Modifier.size(27.dp, 10.dp)) { val r = 5.dp.toPx(); drawPath(Path().apply { moveTo(0f, size.height + 3.dp.toPx()); lineTo(0f, size.height / 2 + r); quadraticTo(0f, size.height / 2, r, size.height / 2); lineTo(size.width, size.height / 2) }, Color(0xFF45464D), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)) }
+            Avatar(x.wearer(m.reply.sender), 15.dp, deco = false); Txt(x.name(m.reply.sender), size = 12.5f, color = s.soft, weight = FontWeight.SemiBold, lines = 1); Txt(m.reply.text, Modifier.weight(1f, false), 12.5f, s.muted, lines = 1)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (!compact) { if (first) Box(Modifier.padding(top = 2.dp).clickable(null, null, onClickLabel = "Profile") { u.profile(m.sender) }) { Avatar(sender, side, ring = s.chat) } else Spacer(Modifier.width(side)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!compact) { if (first) Box(Modifier.padding(top = 2.dp).clickable(null, null, onClickLabel = "Profile") { u.profile(m.sender) }) { Avatar(sender, 40.dp, ring = s.chat) } else Spacer(Modifier.width(40.dp)) }
             Column(Modifier.weight(1f)) {
-                if (first) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (first) Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                     val tap = Modifier.weight(1f, false).clickable { u.profile(m.sender) }
-                    if (sender != null) Name(sender, tap, if (slack) 15.5f else 16f, weight = if (slack) FontWeight.Black else FontWeight.SemiBold, animate = false) else Txt("Former friend", tap, 16f, s.muted, FontWeight.SemiBold)
-                    Txt(Clock.stamp(m.ts, x.now), size = 12f, color = s.muted, lines = 1); if (m.pinned) Icon(Ic.pin, "Pinned", Modifier.size(12.dp), s.muted)
+                    if (sender != null) Name(sender, tap, 15f, weight = FontWeight.SemiBold, animate = false) else Txt("Former friend", tap, 15f, s.muted, FontWeight.SemiBold)
+                    Txt(Clock.stamp(m.ts, x.now), size = 11.5f, color = s.muted, lines = 1); if (m.pinned) Icon(Ic.pin, "Pinned", Modifier.size(11.dp), s.muted)
                 }
                 Body(m, c, Color.Unspecified)
                 Reactions(m)
@@ -375,37 +513,35 @@ private fun FlatMessage(m: Message, c: Chat, sender: app.nookdm.chat.data.Wearer
 
 @Composable
 private fun BubbleMessage(m: Message, c: Chat, first: Boolean, last: Boolean, compact: Boolean, hold: Modifier) {
-    val s = skin; val u = ui; val x = snap; val mine = m.mine; val group = c is Group
+    val s = skin; val u = ui; val x = snap; val mine = m.mine; val group = c is Group; val signal = s.id == "signal"
     val sticker = m.media?.type == Media.STICKER
     val big = m.media == null && !m.deleted && remember(m.text) { Emoji.onlyCount(m.text) in 1..8 }
     val bare = sticker || big
     val pic = m.isPicture && !sticker
-    val warm = if (s.id == "lantern") heat(m.ts, x.now, 40 * MINUTE) else 0f
-    val bg = when { s.id == "lantern" -> if (mine) lerp(s.me, Color(0xFF97480F), warm) else lerp(s.them, Color(0xFF5A3716), warm); mine -> s.me; else -> s.them }
+    val bg = if (mine) s.me else s.them
     val fg = if (mine) s.onMe else s.onThem
     val shape = remember(s.id, mine, first, last) { BubbleShape(s.id, mine, first, last) }
-    val arrive = remember { Animatable(if (System.currentTimeMillis() - m.ts < 1500) .86f else 1f) }
     val motion = LocalMotion.current
-    LaunchedEffect(Unit) { if (motion) arrive.animateTo(1f, androidx.compose.animation.core.spring(.62f, 500f)) else arrive.snapTo(1f) }
-    Row(Modifier.fillMaxWidth().then(hold).padding(start = 12.dp, end = 12.dp, top = if (first) (if (compact) 5.dp else 9.dp) else (if (compact) .5.dp else 1.5.dp), bottom = if (compact) .5.dp else 1.5.dp), if (mine) Arrangement.End else Arrangement.Start) {
-        if (group && !mine) { if (last) Box(Modifier.align(Alignment.Bottom).clip(CircleShape).clickable(onClickLabel = "Profile") { u.profile(m.sender) }) { Avatar(x.wearer(m.sender), 30.dp, deco = false) } else Spacer(Modifier.width(30.dp)); Spacer(Modifier.width(9.dp)) }
-        Column(Modifier.weight(1f, false).padding(start = if (mine) 48.dp else 0.dp, end = if (mine) 0.dp else 42.dp).graphicsLayer { scaleX = arrive.value; scaleY = arrive.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (mine) 1f else 0f, 1f) }, horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-            val nameIn = group && !mine && first && s.id in setOf("whatsapp", "telegram", "signal") && !bare
-            val nameTag: @Composable () -> Unit = { Txt(x.name(m.sender), Modifier.padding(bottom = 2.dp), 13f, hue(x.wearer(m.sender)?.hue ?: 1).let { lerp(it, Color.White, .35f) }, FontWeight.SemiBold, 1) }
-            if (group && !mine && first && !nameIn) Box(Modifier.padding(start = 12.dp)) { nameTag() }
-            val frame = if (bare) Modifier else Modifier.glow(.3f * warm)
-                .then(if (s.id == "whatsapp") Modifier.shadow(1.dp, shape, false) else Modifier).background(bg, shape)
-            Column(frame.padding(if (bare) PaddingValues(0.dp) else if (pic) PaddingValues(4.dp) else if (compact) PaddingValues(10.dp, 4.dp) else if (s.id == "imessage" || s.id == "signal") PaddingValues(13.dp, 8.dp) else PaddingValues(11.dp, 7.dp))) {
-                if (nameIn) Box(Modifier.padding(horizontal = if (pic) 7.dp else 0.dp)) { nameTag() }
-                if (m.reply != null) Column(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(7.dp)).background(Color.Black.copy(alpha = .2f)).clickable { u.jumpTo?.invoke(m.reply.id) }.drawBehind { drawRect(if (mine) s.onMe else s.link, size = Size(3.dp.toPx(), size.height)) }.padding(start = 11.dp, end = 11.dp, top = 5.dp, bottom = 5.dp)) {
-                    Txt(x.name(m.reply.sender), size = 13f, color = if (mine) s.onMe else s.link, weight = FontWeight.SemiBold, lines = 1); Txt(m.reply.text, size = 13.5f, color = fg.copy(alpha = .8f), lines = 2)
-                }
+    val arrive = remember { Animatable(if (motion && System.currentTimeMillis() - m.ts < 1500) .86f else 1f) }
+    LaunchedEffect(Unit) { arrive.animateTo(1f, spring(.7f, 520f)) }
+    val face = if (signal) 28.dp else 34.dp
+    Row(Modifier.fillMaxWidth().then(hold).padding(start = if (signal) 12.dp else 9.dp, end = if (signal) 12.dp else 9.dp, top = if (first) (if (compact) 4.dp else 7.dp) else 1.dp, bottom = 1.dp), if (mine) Arrangement.End else Arrangement.Start) {
+        if (group && !mine) { if (last) Box(Modifier.align(Alignment.Bottom).clip(CircleShape).clickable(onClickLabel = "Profile") { u.profile(m.sender) }) { Avatar(x.wearer(m.sender), face, deco = false) } else Spacer(Modifier.width(face)); Spacer(Modifier.width(if (signal) 8.dp else 9.dp)) }
+        Column(Modifier.weight(1f, false).padding(start = if (mine) 52.dp else 0.dp, end = if (mine) 0.dp else 44.dp).graphicsLayer { scaleX = arrive.value; scaleY = arrive.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (mine) 1f else 0f, 1f) }, horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            val named = group && !mine && first
+            val nameTag: @Composable () -> Unit = { Txt(x.name(m.sender), Modifier.padding(bottom = 1.dp), 13f, hue(x.wearer(m.sender)?.hue ?: 1).let { lerp(it, Color.White, .35f) }, FontWeight.SemiBold, 1) }
+            if (named && bare) Box(Modifier.padding(start = 4.dp)) { nameTag() }
+            Column((if (bare) Modifier else Modifier.background(bg, shape)).padding(if (bare) PaddingValues(0.dp) else if (pic) PaddingValues(3.dp) else if (compact) PaddingValues(10.dp, 4.dp) else if (signal) PaddingValues(12.dp, 7.dp) else PaddingValues(11.dp, 6.dp))) {
+                if (named && !bare) Box(Modifier.padding(horizontal = if (pic) 7.dp else 0.dp)) { nameTag() }
+                if (m.reply != null) Quote(m.reply, mine, fg)
                 val stamp: @Composable () -> Unit = {
-                    val tone = if (bare) s.muted else fg.copy(alpha = .68f)
-                    if (s.id != "imessage") Row(Modifier.padding(end = if (pic) 5.dp else 0.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                    val tone = if (bare) s.muted else if (mine) Color.White.copy(alpha = if (signal) .8f else .62f) else s.muted
+                    // Signal prints the time once, under the last message of a run.
+                    if (!signal || last || m.edited || m.pinned) Row(Modifier.padding(end = if (pic) 5.dp else 0.dp), Arrangement.spacedBy(3.5.dp), Alignment.CenterVertically) {
                         if (m.pinned) Icon(Ic.pin, "Pinned", Modifier.size(11.dp), tone)
-                        Text((if (m.edited) "edited " else "") + Clock.time(m.ts), color = tone, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, style = TextStyle(fontFamily = s.font))
-                        if (mine) Ticks(m, c, x.now, plain = tone)
+                        if (m.edited) Text(if (signal) "Edited" else "edited", Modifier.alignByBaseline(), color = tone.copy(alpha = tone.alpha * .72f), fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, style = TextStyle(fontFamily = s.font))
+                        Text(Clock.time(m.ts), Modifier.alignByBaseline(), color = tone, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, style = TextStyle(fontFamily = s.font))
+                        if (mine) Ticks(m, c, Modifier.padding(start = 1.dp), if (bare) s.muted else if (signal) Color.White.copy(alpha = .85f) else Color(0xFFA9D8FF), if (bare) s.chat else s.me)
                     } else Box(Modifier)
                 }
                 val textOnly = m.media == null && !big
@@ -413,24 +549,36 @@ private fun BubbleMessage(m: Message, c: Chat, first: Boolean, last: Boolean, co
                     if (pic) Picture(m.media!!)
                     val lines = remember { TextLines() }
                     Box(if (pic) Modifier.padding(start = 7.dp, end = 3.dp, top = 5.dp, bottom = 2.dp) else Modifier) { TimeAfterText(lines, stamp) { MessageText(m, fg, lines) } }
-                } else Column(horizontalAlignment = Alignment.End) { Body(m, c, fg); Box(Modifier.padding(top = 3.dp)) { stamp() } }
+                } else Column(horizontalAlignment = Alignment.End) { Column { Body(m, c, fg) }; Box(Modifier.padding(top = 3.dp)) { stamp() } }
             }
-            if (m.edited && s.id == "imessage") Txt("Edited", Modifier.padding(horizontal = 8.dp, vertical = 2.dp), 11f, s.muted)
-            Box(Modifier.offset(y = if (m.reactions.isEmpty()) 0.dp else (-5).dp).padding(horizontal = 6.dp)) { Reactions(m) }
+            Box(Modifier.offset(y = if (m.reactions.isEmpty()) 0.dp else (-6).dp).padding(horizontal = 6.dp)) { Reactions(m) }
         }
+    }
+}
+
+/** The message somebody answers, inside their bubble. */
+@Composable
+private fun Quote(r: app.nookdm.chat.data.Reply, mine: Boolean, fg: Color) {
+    val s = skin; val u = ui; val x = snap; val signal = s.id == "signal"
+    val tint = if (mine) Color.White else if (signal) s.link else lerp(hue(x.wearer(r.sender)?.hue ?: 1), Color.White, .35f)
+    Row(Modifier.padding(top = 2.dp, bottom = 5.dp).clip(RoundedCornerShape(if (signal) 10.dp else 6.dp)).background(if (signal) Color.Black.copy(alpha = .22f) else tint.copy(alpha = .13f)).clickable(onClickLabel = "Go to that message") { u.jumpTo?.invoke(r.id) }.drawBehind { drawRect(tint, size = Size((if (signal) 4 else 3).dp.toPx(), size.height)) }.padding(start = if (signal) 13.dp else 10.dp, end = 11.dp, top = 4.dp, bottom = 5.dp)) {
+        Column { Txt(x.name(r.sender), size = 13f, color = tint, weight = FontWeight.SemiBold, lines = 1); Txt(r.text, size = 13.5f, color = fg.copy(alpha = .85f), lines = 2) }
     }
 }
 
 @Composable
 private fun MessageText(m: Message, color: Color, lines: TextLines? = null) {
     val s = skin; val k = snap.settings.scale / 100f
-    if (m.deleted) { Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Ic.ban, null, Modifier.size(14.dp), if (color == Color.Unspecified) s.muted else color.copy(alpha = .6f)); Text("message deleted", color = if (color == Color.Unspecified) s.muted else color.copy(alpha = .6f), fontSize = (15 * k).sp, style = TextStyle(fontFamily = s.font, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) }; return }
+    if (m.deleted) { Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { val tone = if (color == Color.Unspecified) s.muted else color.copy(alpha = .6f); Icon(Ic.ban, null, Modifier.size(14.dp), tone); Text(if (s.id == "signal") "This message was deleted." else "message deleted", color = tone, fontSize = (15 * k).sp, style = TextStyle(fontFamily = s.font, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) }; return }
+    // A corrected message settles in softly instead of jumping.
+    val fade = remember(m.id) { Animatable(1f) }; var shown by remember(m.id) { mutableStateOf(m.text) }
+    LaunchedEffect(m.text) { if (shown != m.text) { fade.snapTo(.15f); shown = m.text; fade.animateTo(1f, tween(420)) } }
     val big = Emoji.onlyCount(m.text)
-    val base = if (s.id == "slack") 15.5f else 16f
+    val base = if (s.flat) 15f else if (s.id == "signal") 16f else 15.8f
     val c = if (color == Color.Unspecified) s.text else color
     if (big in 1..8) { EmojiText(m.text, fontSize = (if (big <= 3) 42 else 32).times(k).sp, lineHeight = (if (big <= 3) 50 else 40).times(k).sp, emojiSize = 1.1f); return }
     val link = if (m.mine && !s.flat) c else s.link
-    EmojiText(m.text, color = c, fontSize = (base * k).sp, lineHeight = (base * 1.36f * k).sp, rich = true, linkColor = link, tail = if (m.edited && s.flat) " (edited)" else "", onLayout = { lines?.layout = it })
+    EmojiText(m.text, Modifier.graphicsLayer { alpha = fade.value }, color = c, fontSize = (base * k).sp, lineHeight = (base * 1.34f * k).sp, rich = true, linkColor = link, tail = if (m.edited && s.flat) " (edited)" else "", onLayout = { lines?.layout = it })
 }
 
 @Composable
@@ -438,9 +586,34 @@ private fun Body(m: Message, c: Chat, color: Color) {
     val med = m.media
     val fg = if (color == Color.Unspecified) skin.text else color
     if (med != null && !m.deleted) Box(Modifier.padding(vertical = if (skin.flat) 4.dp else 0.dp)) {
-        when (med.type) { Media.VOICE -> Voice(m, med, fg); Media.GIFT -> Gift(med, c, fg); Media.MUSIC -> Music(m, med, c, fg); else -> Picture(med) }
+        when (med.type) { Media.VOICE -> Voice(m, med, fg); Media.GIFT -> Gift(med, c, fg); Media.MUSIC -> Music(m, med, c, fg); Media.LINK -> LinkCard(m, med, fg); else -> Picture(med) }
     }
     if (m.text.isNotEmpty() || m.deleted) MessageText(m, color)
+}
+
+private val SERVICE = mapOf("YouTube" to 0xFFFF0033, "TikTok" to 0xFF25F4EE, "SoundCloud" to 0xFFFF5500, "Reddit" to 0xFFFF4500, "Pinterest" to 0xFFE60023)
+
+/** Something a friend came across. The clip is made up, so the card has nowhere to go and says so when you tap it. */
+@Composable
+private fun LinkCard(m: Message, med: Media, fg: Color) {
+    val s = skin; val u = ui; val brand = Color(SERVICE[med.kind] ?: 0xFF8899A6)
+    val video = med.kind == "YouTube" || med.kind == "TikTok"; val tall = med.kind == "TikTok" || med.kind == "Pinterest"
+    val tap = Modifier.clickable { u.say("This one only exists in Nook, so there's nothing to open") }
+    @Composable fun Art(modifier: Modifier) = Box(modifier, Alignment.Center) {
+        Cover(med.title + med.by, Modifier.fillMaxSize())
+        if (video || med.kind == "SoundCloud") Box(Modifier.size(46.dp).background(Color.Black.copy(alpha = .55f), CircleShape), Alignment.Center) { Icon(Ic.play, null, Modifier.size(23.dp), Color.White) }
+        if (med.w > 0) Txt(mmss(med.w), Modifier.align(Alignment.BottomEnd).padding(7.dp).background(Color.Black.copy(alpha = .72f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp), 11.5f, Color.White, FontWeight.SemiBold)
+    }
+    val art = Modifier.fillMaxWidth().aspectRatio(if (tall) 1.05f else 1.78f)
+    when (s.id) {
+        "discord" -> Column(Modifier.widthIn(max = 286.dp).clip(RoundedCornerShape(8.dp)).background(s.card).drawBehind { drawRect(brand, size = Size(3.dp.toPx(), size.height)) }.then(tap).padding(start = 14.dp, end = 12.dp, top = 11.dp, bottom = 12.dp), Arrangement.spacedBy(5.dp)) {
+            Txt(med.kind, size = 12f, color = s.soft); Txt(med.by, size = 13f, color = s.bright, weight = FontWeight.SemiBold, lines = 1); Txt(med.title, size = 14.5f, color = s.link, weight = FontWeight.SemiBold, lines = 2); Art(art.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)))
+        }
+        "telegram" -> Column(Modifier.width(262.dp).clip(RoundedCornerShape(7.dp)).background(s.link.copy(alpha = .1f)).drawBehind { drawRect(s.link, size = Size(3.dp.toPx(), size.height)) }.then(tap).padding(start = 11.dp, end = 9.dp, top = 6.dp, bottom = 9.dp), Arrangement.spacedBy(3.dp)) {
+            Txt(med.kind, size = 14f, color = s.link, weight = FontWeight.Medium); Txt(med.title, size = 14.5f, color = fg, weight = FontWeight.Medium, lines = 2); Txt(med.by, size = 13.5f, color = fg.copy(alpha = .75f), lines = 1); Art(art.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)))
+        }
+        else -> Column(Modifier.width(248.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .22f)).then(tap)) { Art(art); Column(Modifier.padding(11.dp), Arrangement.spacedBy(2.dp)) { Txt(med.title, size = 14.5f, color = fg, weight = FontWeight.SemiBold, lines = 2); Txt("${med.by} • ${med.kind}", size = 12.5f, color = fg.copy(alpha = .7f), lines = 1) } }
+    }
 }
 
 @Composable
@@ -465,9 +638,9 @@ private fun Voice(m: Message, med: Media, fg: Color) {
     val at = remember { Animatable(0f) }
     var open by rememberSaveable(m.id) { mutableStateOf(false) }
     val bars = remember(m.id) { FloatArray(32) { .18f + (hash(m.id + it) * .82).toFloat() } }
-    val on = if (s.id == "whatsapp" && !m.mine) Color(0xFF53BDEB) else if (s.flat) s.link else fg
+    val on = if (s.flat) s.link else if (!m.mine) s.link else fg
     Column(Modifier.widthIn(max = 262.dp).animateContentSize()) {
-        Row((if (s.flat) Modifier.background(s.card, RoundedCornerShape(if (s.id == "slack") 8.dp else 24.dp)).padding(8.dp) else Modifier.padding(top = 2.dp)), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row((if (s.flat) Modifier.background(s.card, RoundedCornerShape(24.dp)).padding(8.dp) else Modifier.padding(top = 2.dp)), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Box(Modifier.size(38.dp).clip(CircleShape).background(if (s.flat) s.accent else fg.copy(alpha = .17f)).clickable { scope.launch { if (at.isRunning) at.stop() else { if (at.value >= 1f) at.snapTo(0f); at.animateTo(1f, tween(((1 - at.value) * seconds * 1000).toInt(), easing = LinearEasing)); at.snapTo(0f) } } }, Alignment.Center) { Icon(if (at.isRunning) Ic.pause else Ic.play, if (at.isRunning) "Pause" else "Play voice message", Modifier.size(20.dp), if (s.flat) Color.White else fg) }
             Canvas(Modifier.width(134.dp).height(30.dp)) { val step = size.width / bars.size; for ((i, b) in bars.withIndex()) drawLine(if ((i + .5f) / bars.size <= at.value) on else fg.copy(alpha = .36f), Offset(step * (i + .5f), size.height * (.5f - b / 2)), Offset(step * (i + .5f), size.height * (.5f + b / 2)), step * .5f, StrokeCap.Round) }
             Txt(mmss(if (at.value > 0) (at.value * seconds).toInt() else seconds), Modifier.padding(end = 6.dp), 12.5f, fg.copy(alpha = .8f), lines = 1)
@@ -485,7 +658,7 @@ private fun Music(m: Message, med: Media, c: Chat, fg: Color) {
     val secs = remember(med.title) { World.trackSeconds(Track(med.title, med.by)) }
     val at = ((x.now - m.ts) / 1000 + secs * .3).toInt().coerceIn(0, secs)
     val later = x.lasts[m.chatId]?.id != m.id
-    Column(Modifier.widthIn(max = 268.dp).then(if (s.flat) Modifier.background(s.card, RoundedCornerShape(if (s.id == "slack") 8.dp else 14.dp)).padding(12.dp) else Modifier), Arrangement.spacedBy(9.dp)) {
+    Column(Modifier.widthIn(max = 268.dp).then(if (s.flat) Modifier.background(s.card, RoundedCornerShape(12.dp)).padding(12.dp) else Modifier), Arrangement.spacedBy(9.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Ic.sound, null, Modifier.size(14.dp), if (s.flat) Online else fg.copy(alpha = .8f)); Txt(if (at < secs) "Now playing" else "Was playing", size = 12f, color = if (s.flat) s.soft else fg.copy(alpha = .8f), weight = FontWeight.SemiBold) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(med.title, Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)))
@@ -516,15 +689,16 @@ private fun Reactions(m: Message) {
     val s = skin; val u = ui
     FlowRow(Modifier.padding(top = if (s.flat) 4.dp else 0.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp)) {
         for (r in m.reactions) {
-            val me = ME in r.by; val shape = if (s.id == "discord") RoundedCornerShape(8.dp) else CircleShape
-            Row(Modifier.clip(shape).then(if (s.flat) Modifier else Modifier.background(s.chat).padding(1.5.dp).clip(shape)).background(if (me) lerp(s.card, s.accent, .38f) else s.card).border(1.dp, if (me) s.accent else Color.Transparent, shape).clickable { u.react(m.id, r.emoji); u.buzz(8) }.semantics { contentDescription = "${r.emoji} ${r.by.size}" }.padding(horizontal = 7.dp, vertical = 4.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Twemoji(r.emoji, 17.dp); if (r.by.size > 1 || s.flat) Txt("${r.by.size}", size = 13f, color = if (me) s.bright else s.soft, weight = FontWeight.SemiBold) }
+            val me = ME in r.by; val shape = if (s.flat) RoundedCornerShape(8.dp) else CircleShape
+            Row(Modifier.clip(shape).then(if (s.flat) Modifier else Modifier.background(s.chat).padding(1.5.dp).clip(shape)).background(if (me) lerp(s.card, s.accent, if (s.flat) .25f else .55f) else if (s.id == "telegram") s.header else s.hover).border(1.dp, if (me && s.flat) s.accent else Color.Transparent, shape).clickable { u.react(m.id, r.emoji); u.buzz(8) }.semantics { contentDescription = "${r.emoji} ${r.by.size}" }.padding(horizontal = 7.dp, vertical = 4.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Twemoji(r.emoji, 17.dp); if (r.by.size > 1 || s.flat) Txt("${r.by.size}", size = 13f, color = if (me) s.bright else s.soft, weight = FontWeight.SemiBold) }
         }
+        if (s.flat) Box(Modifier.clip(RoundedCornerShape(8.dp)).background(s.hover).clickable(onClickLabel = "Add a reaction") { u.show(Sheet.MoreEmoji(m.id)) }.padding(horizontal = 7.dp, vertical = 4.dp)) { Icon(Ic.smileFill, "Add a reaction", Modifier.size(17.dp), s.muted) }
     }
 }
 
 // ============================================================ writing
 @Composable
-private fun Composer(c: Chat, vm: ChatModel) {
+private fun Composer(c: Chat, vm: ChatModel, frost: Frost?) {
     val s = skin; val u = ui; val x = snap; val keys = LocalSoftwareKeyboardController.current; val focus = LocalFocusManager.current
     val field = remember { FocusRequester() }
     var menu by remember { mutableStateOf(false) }
@@ -533,50 +707,58 @@ private fun Composer(c: Chat, vm: ChatModel) {
     LaunchedEffect(vm.reply) { if (vm.reply != null) { runCatching { field.requestFocus() }; keys?.show() } }
     val plus = { menu = !menu }
     val smile = { if (vm.picker.isNotEmpty()) { vm.picker = "" } else { focus.clearFocus(); vm.picker = if (x.keys.klipy.isBlank()) "emoji" else "gifs" } }
-    val send = { if (ready) vm.send() }
-    val hint = when (s.id) { "discord" -> "Message ${if (c is Group) "" else "@"}${c.title}"; "slack" -> "Message ${c.title}"; "imessage" -> "iMessage"; "signal" -> "Message"; "lantern" -> "Say something"; else -> "Message" }
+    val send = { if (ready) { vm.send(); u.tick() } }
+    val hint = if (s.flat) "Message ${if (c is Group) "" else "@"}${c.title}" else "Message"
+    val plusTurn by animateFloatAsState(if (menu) 45f else 0f, label = "plus")
 
-    @Composable fun Input(modifier: Modifier) = BasicTextField(
+    @Composable fun Input(modifier: Modifier, height: Int = 42) = BasicTextField(
         vm.draft, { vm.draft = if (it.text.length <= 4000) it else it.copy(it.text.take(4000)) }, modifier.focusRequester(field).onFocusChanged { if (it.isFocused) vm.picker = "" }.semantics { contentDescription = "Message ${c.title}" },
-        textStyle = TextStyle(s.bright, 16.sp, fontFamily = s.font, lineHeight = 21.sp), cursorBrush = SolidColor(s.link), maxLines = 6, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-    ) { inner -> Box(Modifier.heightIn(min = 42.dp).padding(vertical = 10.dp), Alignment.CenterStart) { if (vm.draft.text.isEmpty()) Txt(hint, size = 16f, color = s.muted, lines = 1); inner() } }
-    @Composable fun Smile(tint: Color = s.muted) = IconBtn(if (vm.picker.isNotEmpty()) Ic.text else Ic.smile, if (vm.picker.isNotEmpty()) "Keyboard" else "GIFs, stickers and emoji", tint = tint, box = 42.dp) { if (vm.picker.isNotEmpty()) { vm.picker = ""; runCatching { field.requestFocus() }; keys?.show() } else smile() }
-    @Composable fun Send(size: Int = 44, icon: Int = 22, bg: Color = s.accent, off: Color = s.button, fg: Color = s.onAccent, shape: androidx.compose.ui.graphics.Shape = CircleShape) = Box(Modifier.size(size.dp).clip(shape).background(if (ready) bg else off).clickable(enabled = ready, onClickLabel = "Send", onClick = send), Alignment.Center) { Icon(s.send, "Send", Modifier.size(icon.dp), if (ready) fg else fg.copy(alpha = .45f)) }
+        textStyle = TextStyle(s.bright, if (s.flat) 15.sp else 16.sp, fontFamily = s.font, lineHeight = 21.sp), cursorBrush = SolidColor(s.link), maxLines = 6, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+    ) { inner -> Box(Modifier.heightIn(min = height.dp).padding(vertical = ((height - 21) / 2).dp), Alignment.CenterStart) { if (vm.draft.text.isEmpty()) Txt(hint, size = if (s.flat) 15f else 16f, color = s.muted, lines = 1); inner() } }
+    @Composable fun Smile(tint: Color = s.muted, icon: androidx.compose.ui.graphics.vector.ImageVector = Ic.smile, box: Int = 42) = IconBtn(if (vm.picker.isNotEmpty()) Ic.text else icon, if (vm.picker.isNotEmpty()) "Keyboard" else "GIFs, stickers and emoji", tint = tint, size = 23.dp, box = box.dp) { if (vm.picker.isNotEmpty()) { vm.picker = ""; runCatching { field.requestFocus() }; keys?.show() } else smile() }
+    @Composable fun Send(size: Int, icon: Int) = Box(Modifier.size(size.dp).clip(CircleShape).background(s.accent).clickable(onClickLabel = "Send", onClick = send), Alignment.Center) { Icon(s.send, "Send", Modifier.size(icon.dp), s.onAccent) }
 
-    Column(Modifier.fillMaxWidth().background(if (s.id == "telegram") s.header else if (s.id == "imessage" || s.id == "whatsapp") Color.Transparent else s.chat).then(if (vm.picker.isEmpty()) Modifier.navigationBarsPadding().imePadding() else Modifier.navigationBarsPadding())) {
-        vm.reply?.let { r ->
-            Row(Modifier.fillMaxWidth().background(s.card.copy(alpha = if (s.id == "imessage") .7f else 1f)).padding(start = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Icon(Ic.reply, null, Modifier.size(18.dp), s.link); Column(Modifier.weight(1f).padding(vertical = 7.dp)) { Txt("Replying to ${x.name(r.sender)}", size = 13f, color = s.link, weight = FontWeight.SemiBold, lines = 1); Txt(r.text, size = 13f, color = s.soft, lines = 1) }
-                IconBtn(Ic.x, "Cancel reply", size = 18.dp, tint = s.muted) { vm.reply = null }
-            }
-        }
-        vm.attached?.let { a -> Box(Modifier.padding(12.dp)) { AsyncImage(picture(a.url), "Attached picture", Modifier.size(92.dp).clip(RoundedCornerShape(12.dp)).background(s.card), contentScale = ContentScale.Crop); IconBtn(Ic.x, "Remove picture", Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = .6f), CircleShape), Color.White, 15.dp, 28.dp) { vm.attached = null } } }
+    Column(Modifier.fillMaxWidth().then(if (frost == null) Modifier.background(s.chat) else Modifier).then(if (vm.picker.isEmpty()) Modifier.navigationBarsPadding().imePadding() else Modifier.navigationBarsPadding())) {
         AnimatedVisibility(menu) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(9.dp)) {
                 for ((icon, label, go) in listOf(Triple(Ic.img, "Photo") { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Triple(Ic.link, "Image link") { u.show(Sheet.Link("Send a picture") { vm.attached = Media(Media.IMAGE, it) }) }, Triple(Ic.smile, "GIF or sticker") { focus.clearFocus(); vm.picker = "gifs" }))
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(s.card).clickable { menu = false; go() }.padding(vertical = 12.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) { Icon(icon, null, Modifier.size(23.dp), s.link); Txt(label, size = 13f, color = s.soft, weight = FontWeight.Medium, lines = 1) }
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(s.card).clickable { menu = false; go() }.padding(vertical = 13.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) { Icon(icon, null, Modifier.size(23.dp), if (s.flat) s.bright else s.link); Txt(label, size = 13f, color = s.soft, weight = FontWeight.Medium, lines = 1) }
             }
+        }
+        // What you're about to send with your text: the message you answer, and a picture.
+        val extra: @Composable () -> Unit = {
+            vm.reply?.let { r ->
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+                    if (s.id == "telegram") Icon(Ic.reply, null, Modifier.size(21.dp), s.link)
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp).drawBehind { if (!s.flat) drawRoundRect(s.link, size = Size(2.5.dp.toPx(), size.height), cornerRadius = CornerRadius(2.dp.toPx())) }.padding(start = if (s.flat) 0.dp else 9.dp)) {
+                        if (s.flat) Txt("Replying to **${x.name(r.sender)}**", size = 13f, color = s.soft, lines = 1, rich = true) else { Txt(if (s.id == "telegram") "Reply to ${x.name(r.sender)}" else x.name(r.sender), size = 13.5f, color = s.link, weight = FontWeight.Medium, lines = 1); Txt(r.text, size = 13.5f, color = s.soft, lines = 1) }
+                    }
+                    IconBtn(Ic.x, "Cancel reply", size = 18.dp, tint = s.muted, box = 40.dp) { vm.reply = null }
+                }
+            }
+            vm.attached?.let { a -> Box(Modifier.padding(12.dp)) { AsyncImage(picture(a.url), "Attached picture", Modifier.size(92.dp).clip(RoundedCornerShape(12.dp)).background(s.card), contentScale = ContentScale.Crop); IconBtn(Ic.x, "Remove picture", Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = .6f), CircleShape), Color.White, 15.dp, 28.dp) { vm.attached = null } } }
         }
         when (s.id) {
-            "whatsapp" -> Row(Modifier.fillMaxWidth().padding(6.dp), Arrangement.spacedBy(6.dp), Alignment.Bottom) { Row(Modifier.weight(1f).background(s.input, RoundedCornerShape(24.dp)).padding(horizontal = 3.dp), verticalAlignment = Alignment.Bottom) { Smile(); Input(Modifier.weight(1f)); IconBtn(Ic.plus, "Add a picture", tint = s.muted, box = 42.dp, onClick = plus) }; Send(47, off = s.accent) }
-            "telegram" -> Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) { Smile(); Input(Modifier.weight(1f).padding(start = 5.dp)); IconBtn(Ic.plus, "Add a picture", tint = s.muted, box = 42.dp, onClick = plus); Send(44, 27, Color.Transparent, Color.Transparent, Color(0xFF5DA8E6)) }
-            "signal" -> Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) { Row(Modifier.weight(1f).background(s.input, RoundedCornerShape(22.dp)).padding(horizontal = 2.dp), verticalAlignment = Alignment.Bottom) { Smile(); Input(Modifier.weight(1f)) ; Spacer(Modifier.width(10.dp)) }; if (ready) Send(42) else Box(Modifier.size(42.dp).clip(CircleShape).background(s.input).clickable(onClickLabel = "Add a picture", onClick = plus), Alignment.Center) { Icon(Ic.plus, "Add a picture", Modifier.size(23.dp), s.bright) } }
-            "imessage" -> Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
-                Box(Modifier.padding(bottom = 3.dp).size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = .13f)).clickable(onClickLabel = "Add a picture", onClick = plus), Alignment.Center) { Icon(Ic.plus, "Add a picture", Modifier.size(21.dp), s.soft) }
-                Row(Modifier.weight(1f).border(1.dp, Color.White.copy(alpha = .2f), RoundedCornerShape(21.dp)).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.Bottom) { Input(Modifier.weight(1f)); Smile(); if (ready) Box(Modifier.padding(bottom = 5.dp)) { Send(32, 20) } }
+            "signal" -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(9.dp), Alignment.Bottom) {
+                Column(Modifier.weight(1f).background(s.input, RoundedCornerShape(22.dp))) { extra(); Row(Modifier.padding(start = 2.dp, end = 12.dp), verticalAlignment = Alignment.Bottom) { Smile(s.soft, box = 44); Input(Modifier.weight(1f), 44) } }
+                if (ready) Send(44, 23) else Box(Modifier.size(44.dp).clip(CircleShape).background(s.input).clickable(onClickLabel = "Add a picture", onClick = plus), Alignment.Center) { Icon(Ic.plus, "Add a picture", Modifier.size(24.dp).graphicsLayer { rotationZ = plusTurn }, s.bright) }
             }
-            "slack" -> Column(Modifier.fillMaxWidth().padding(10.dp).border(1.dp, Color(0xFF565856), RoundedCornerShape(9.dp)).background(s.card, RoundedCornerShape(9.dp)).padding(horizontal = 4.dp)) { Input(Modifier.fillMaxWidth().padding(horizontal = 10.dp)); Row(verticalAlignment = Alignment.CenterVertically) { IconBtn(Ic.plus, "Add a picture", box = 40.dp, onClick = plus); Smile(s.soft); Spacer(Modifier.weight(1f)); Send(38, 17, Color(0xFF007A5A), Color.Transparent, Color.White, RoundedCornerShape(5.dp)); Spacer(Modifier.width(4.dp)) } }
-            "lantern" -> Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), Arrangement.spacedBy(9.dp), Alignment.Bottom) {
-                Row(Modifier.weight(1f).background(s.input, RoundedCornerShape(21.dp, 21.dp, 21.dp, 6.dp)).padding(start = 2.dp, end = 2.dp), verticalAlignment = Alignment.Bottom) { IconBtn(Ic.plus, "Add a picture", tint = s.muted, box = 42.dp, onClick = plus); Input(Modifier.weight(1f)); Smile() }
-                Box(Modifier.drawBehind { if (ready) drawCircle(Brush.radialGradient(listOf(Color(0x80FF9A3C), Color.Transparent), radius = size.width * .95f), size.width * .95f) }) { Send(44, 23) }
+            "telegram" -> Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp), Arrangement.spacedBy(7.dp), Alignment.Bottom) {
+                Box(Modifier.glass(frost!!, CircleShape).size(46.dp), Alignment.Center) { IconBtn(Ic.clip, "Add a picture", tint = s.bright, size = 23.dp, box = 46.dp, onClick = plus) }
+                Column(Modifier.weight(1f).glass(frost, RoundedCornerShape(23.dp))) { extra(); Row(Modifier.padding(start = 15.dp, end = 2.dp), verticalAlignment = Alignment.Bottom) { Input(Modifier.weight(1f), 46); Smile(s.soft, box = 46) } }
+                AnimatedVisibility(ready, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) { Send(46, 25) }
             }
-            else -> Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
-                Box(Modifier.size(42.dp).clip(CircleShape).background(s.input).clickable(onClickLabel = "Add a picture", onClick = plus), Alignment.Center) { Icon(Ic.plus, "Add a picture", Modifier.size(22.dp), s.soft) }
-                Row(Modifier.weight(1f).background(s.input, RoundedCornerShape(21.dp)).padding(start = 15.dp, end = 2.dp), verticalAlignment = Alignment.Bottom) { Input(Modifier.weight(1f)); Smile(s.soft) }
-                Send(42, 20)
+            else -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().background(s.input, RoundedCornerShape(19.dp)).border(1.dp, Color(0xFF222225), RoundedCornerShape(19.dp))) {
+                extra(); if (vm.reply != null) Box(Modifier.fillMaxWidth().height(1.dp).background(s.hover))
+                Row(Modifier.padding(horizontal = 5.dp), verticalAlignment = Alignment.Bottom) {
+                    IconBtn(Ic.plus, "Add a picture", Modifier.padding(vertical = 5.dp).graphicsLayer { rotationZ = plusTurn }, tint = s.soft, size = 23.dp, box = 42.dp, onClick = plus); Input(Modifier.weight(1f).padding(start = 3.dp), 52)
+                    if (c is Person && !ready) IconBtn(Ic.giftFill, "Send a gift", Modifier.padding(vertical = 5.dp), tint = s.soft, size = 21.dp, box = 40.dp) { u.giftFor = c.id; u.go(Ui.STORE); u.say("Pick something for ${c.shown}") }
+                    Box(Modifier.padding(vertical = 6.dp)) { Smile(s.soft, Ic.smileFill, 40) }
+                    if (ready) Box(Modifier.padding(horizontal = 4.dp, vertical = 9.dp)) { Send(34, 17) }
+                }
             }
         }
-        if (vm.picker.isNotEmpty()) PickerPanel(vm.picker, { vm.picker = it }, Modifier.height(330.dp), { vm.insert(it); u.used(it) }) { item, sticker -> vm.picker = ""; vm.send(Media(if (sticker) Media.STICKER else Media.GIF, item.url, item.title, w = item.w, h = item.h)) }
+        if (vm.picker.isNotEmpty()) Box(Modifier.background(if (frost != null) s.deep else s.chat)) { PickerPanel(vm.picker, { vm.picker = it }, Modifier.height(330.dp), { vm.insert(it); u.used(it) }) { item, sticker -> vm.picker = ""; vm.send(Media(if (sticker) Media.STICKER else Media.GIF, item.url, item.title, w = item.w, h = item.h)) } }
     }
     // Reply lines live deep inside the list, so they jump through this.
     DisposableEffect(vm) { u.jumpTo = { vm.jump(it) }; onDispose { u.jumpTo = null } }

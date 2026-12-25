@@ -11,6 +11,9 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
+import app.nookdm.chat.net.at
+import app.nookdm.chat.net.bool
+import app.nookdm.chat.net.str
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -18,18 +21,35 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.decodeFromJsonElement
 
-/** Settings and API keys. The keys are encrypted with a key that never leaves Android's Keystore. */
+/** Settings and API keys, per account, and what the phone itself remembers. The keys are encrypted with a key that never leaves Android's Keystore. */
 class PrefsStore(context: Context, scope: CoroutineScope, file: String = "nook") {
     private val store: DataStore<Preferences> = PreferenceDataStoreFactory.create(scope = scope) { context.preferencesDataStoreFile(file) }
-    private val prefs = stringPreferencesKey("prefs")
-    private val keys = stringPreferencesKey("keys")
+    private val device = stringPreferencesKey("device")
+    /** The names without an account are from before there were accounts. The keys without one are the shared keys. */
+    private fun prefs(account: String) = stringPreferencesKey(if (account == GUEST) "prefs" else "prefs:$account")
+    private fun keys(account: String) = stringPreferencesKey(if (account == GUEST) "keys" else "keys:$account")
 
-    suspend fun readPrefs(): Prefs = store.data.first()[prefs]?.let { runCatching { NookJson.decodeFromString<Prefs>(it) }.getOrNull() } ?: Prefs()
-    suspend fun writePrefs(p: Prefs) { store.edit { it[prefs] = NookJson.encodeToString(p) } }
+    /** Before version 3.1 all of this was part of the settings, so the first read takes it from there. */
+    suspend fun readDevice(): Device {
+        val d = store.data.first()
+        d[device]?.let { t -> runCatching { NookJson.decodeFromString<Device>(t) }.getOrNull()?.let { return it } }
+        val old = d[prefs(GUEST)]?.let { runCatching { NookJson.parseToJsonElement(it) }.getOrNull() } ?: return Device()
+        val s = old.at("settings")
+        return runCatching { NookJson.decodeFromJsonElement<Device>(old) }.getOrDefault(Device()).run { copy(theme = s.at("theme").str(), autosave = s.at("autosave").bool() ?: true, backupKeys = s.at("backupKeys").bool() ?: true, exportKeys = s.at("exportKeys").bool() ?: false) }
+    }
+    suspend fun writeDevice(d: Device) { store.edit { it[device] = NookJson.encodeToString(d) } }
 
-    suspend fun readKeys(): ApiKeys = store.data.first()[keys]?.let { Sealer.open(it) }?.let { runCatching { NookJson.decodeFromString<ApiKeys>(it) }.getOrNull() } ?: ApiKeys()
-    suspend fun writeKeys(k: ApiKeys) { val sealed = Sealer.seal(NookJson.encodeToString(k)); store.edit { it[keys] = sealed } }
+    suspend fun readPrefs(account: String): Prefs? = store.data.first()[prefs(account)]?.let { runCatching { NookJson.decodeFromString<Prefs>(it) }.getOrNull() }
+    suspend fun writePrefs(account: String, p: Prefs) { store.edit { it[prefs(account)] = NookJson.encodeToString(p) } }
+
+    suspend fun readKeys(account: String): ApiKeys? = store.data.first()[keys(account)]?.let { Sealer.open(it) }?.let { runCatching { NookJson.decodeFromString<ApiKeys>(it) }.getOrNull() }
+    suspend fun writeKeys(account: String, k: ApiKeys) { val sealed = Sealer.seal(NookJson.encodeToString(k)); store.edit { it[keys(account)] = sealed } }
+
+    /** Forgets one account's settings and its own keys. The shared keys stay. */
+    suspend fun forget(account: String) { store.edit { it.remove(prefs(account)); if (account != GUEST) it.remove(keys(account)) } }
+    suspend fun clear() { store.edit { it.clear() } }
 }
 
 private object Sealer {

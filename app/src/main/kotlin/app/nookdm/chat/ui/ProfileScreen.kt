@@ -1,7 +1,6 @@
 package app.nookdm.chat.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +65,7 @@ import app.nookdm.chat.data.TIERS
 import app.nookdm.chat.data.TIER_XP
 import app.nookdm.chat.data.VAULT
 import app.nookdm.chat.data.Wearer
+import app.nookdm.chat.engine.STATUS_NAME
 import app.nookdm.chat.engine.DEVICE
 import app.nookdm.chat.engine.CAPS
 import app.nookdm.chat.engine.Life
@@ -105,9 +105,9 @@ private fun bits(id: String): Bits? {
 @Composable
 private fun Part(title: String = "", modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val s = skin
-    val flat = s.id in setOf("whatsapp", "signal", "slack")
-    Column(modifier.fillMaxWidth().then(if (flat) Modifier.padding(horizontal = 20.dp, vertical = 11.dp) else Modifier.padding(horizontal = 14.dp, vertical = 5.dp).clip(RoundedCornerShape(s.corner)).background(Color.Black.copy(alpha = .22f)).padding(14.dp)), Arrangement.spacedBy(7.dp)) {
-        if (title.isNotEmpty()) Txt(title, size = if (s.id == "imessage") 13f else 13.5f, color = if (s.id == "whatsapp") s.accent else s.soft, weight = FontWeight.Bold)
+    val flat = s.id == "signal"
+    Column(modifier.fillMaxWidth().then(if (flat) Modifier.padding(horizontal = 23.dp, vertical = 11.dp) else Modifier.padding(horizontal = 14.dp, vertical = 5.dp).clip(RoundedCornerShape(s.corner)).background(if (s.flat) Color.White.copy(alpha = .07f) else s.card).padding(14.dp)), Arrangement.spacedBy(7.dp)) {
+        if (title.isNotEmpty()) Txt(title, size = 13f, color = if (s.id == "telegram") s.link else s.soft, weight = FontWeight.SemiBold)
         content()
     }
 }
@@ -183,7 +183,7 @@ private fun BoxScope.Secret(b: Bits) {
 @Composable
 private fun TopIcons(tint: Color = Color.White, end: @Composable () -> Unit = {}) = Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp)) { val u = ui; Box(Modifier.background(Color.Black.copy(alpha = .28f), CircleShape)) { IconBtn(Ic.back, "Back", tint = tint, box = 42.dp) { u.back() } }; Spacer(Modifier.weight(1f)); end() }
 
-@Composable private fun face(b: Bits) = if (skin.id in setOf("discord", "slack", "lantern")) b.status else ""
+@Composable private fun face(b: Bits) = if (skin.flat) b.status else ""
 
 // ============================================================ one layout per theme
 @Composable
@@ -193,7 +193,7 @@ fun ProfileScreen(id: String) {
     val s = skin; val tint = profileColors(b.p)
     Box(Modifier.fillMaxSize().background(s.deep).background(Brush.verticalGradient(if (b.p.theme.isEmpty()) listOf(s.deep, s.deep) else tint))) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 26.dp)) {
-            when (s.id) { "whatsapp" -> WhatsAppProfile(b); "telegram" -> TelegramProfile(b); "signal" -> SignalProfile(b); "imessage" -> ContactCard(b); "slack" -> SlackPane(b); "lantern" -> LanternProfile(b); else -> DiscordProfile(b) }
+            when (s.id) { "telegram" -> TelegramProfile(b); "signal" -> SignalProfile(b); else -> DiscordProfile(b) }
         }
         ProfileEffect(b.p.fx, Modifier.fillMaxSize())
         Secret(b)
@@ -204,7 +204,7 @@ fun ProfileScreen(id: String) {
 @Composable
 fun ProfileSheet(id: String) {
     val b = bits(id) ?: return
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(profileColors(b.p)))) {
+    Box(Modifier.fillMaxWidth().background(if (b.p.theme.isEmpty()) Brush.verticalGradient(listOf(skin.sheet, skin.sheet)) else Brush.verticalGradient(profileColors(b.p)))) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 18.dp)) { DiscordProfile(b) }
         ProfileEffect(b.p.fx, Modifier.matchParentSize())
         Secret(b)
@@ -213,107 +213,71 @@ fun ProfileSheet(id: String) {
 
 @Composable
 private fun DiscordProfile(b: Bits) {
-    val s = skin; val ring = profileColors(b.p).first()
-    Box(Modifier.fillMaxWidth().height(192.dp)) {
-        BannerOf(b.p, Modifier.fillMaxWidth().height(140.dp))
-        Box(Modifier.padding(start = 18.dp, top = 88.dp).background(ring, CircleShape).padding(6.dp)) { Avatar(b.p, 92.dp, status = b.status, ring = ring, animate = true) }
-        if (b.line.isNotEmpty() && b.presence?.rich == null) Box(Modifier.align(Alignment.BottomStart).padding(start = 136.dp, end = 16.dp, bottom = 9.dp).background(s.deep.copy(alpha = .85f), RoundedCornerShape(5.dp, 16.dp, 16.dp, 16.dp)).padding(horizontal = 13.dp, vertical = 8.dp)) { Txt(b.line, size = 13.5f, color = s.text, lines = 2) }
+    val s = skin; val ring = profileColors(b.p).first().let { if (b.p.theme.isEmpty()) s.sheet else it }; val me = b.person == null
+    Box(Modifier.fillMaxWidth().height(172.dp)) {
+        BannerOf(b.p, Modifier.fillMaxWidth().height(126.dp))
+        Box(Modifier.padding(start = 14.dp, top = 84.dp).background(ring, CircleShape).padding(5.dp)) { Avatar(b.p, 78.dp, status = b.status, ring = ring, animate = true) }
+        if (b.line.isNotEmpty() && b.presence?.rich == null && b.line !in STATUS_NAME.values) {
+            // The little bubbles lead from the picture to what they say.
+            Box(Modifier.padding(start = 101.dp, top = 113.dp).size(9.dp).background(BUBBLE, CircleShape))
+            Box(Modifier.padding(start = 108.dp, top = 121.dp, end = 14.dp).background(BUBBLE, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 8.dp)) { Txt(b.line, size = 13.5f, color = s.text, lines = 2) }
+        }
     }
-    Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), Arrangement.spacedBy(5.dp)) { Name(b.p, size = 25f, weight = FontWeight.ExtraBold); Under(b); Badges(b.p.badges, Modifier.padding(top = 4.dp), 24.dp) }
-    Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) { b.actions.forEachIndexed { i, a -> Btn(a.label, Modifier.weight(if (i == 0) 1.35f else 1f), if (i == 0) Tone.MAIN else Tone.SOFT, a.icon.takeIf { b.actions.size < 3 || i == 0 }, onClick = a.go) } }
-    NowPart(b); BioPart(b); TimePart(b); PeoplePart(b); MediaPart(b); SincePart(b); ManagePart(b)
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(3.dp)) {
+        Name(b.p, size = 20f, weight = FontWeight.Bold)
+        if (b.friend?.nick?.isNotEmpty() == true) Txt(b.friend.name, size = 14f, color = s.soft)
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) { Txt(b.p.username + if (b.p.pronouns.isNotEmpty()) " • ${b.p.pronouns}" else "", Modifier.weight(1f, false), 14f, s.text, lines = 1); if (b.p.badges.isNotEmpty()) Badges(b.p.badges, Modifier.background(Color.White.copy(alpha = .09f), RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 3.dp), 17.dp) }
+    }
+    if (me) Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), Arrangement.spacedBy(8.dp)) { Wide(Act(b.actions[0].icon, "Edit Profile", b.actions[0].go), Color.White.copy(alpha = .12f)); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (a in b.actions.drop(1)) Wide(a, Color.White.copy(alpha = .07f), Modifier.weight(1f)) } }
+    else Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), Arrangement.spacedBy(8.dp)) { b.actions.forEachIndexed { i, a -> Wide(a, if (i == 0) s.accent else Color.White.copy(alpha = .12f), Modifier.weight(if (i == 0) 1.3f else 1f)) } }
+    NowPart(b); BioPart(b, if (me) "Bio" else "About Me"); TimePart(b); PeoplePart(b); MediaPart(b); SincePart(b); ManagePart(b)
 }
+private val BUBBLE = Color(0xFF2B2D31)
 
 @Composable
-private fun WhatsAppProfile(b: Bits) {
-    val s = skin
-    Box { if (b.p.banner.isNotEmpty() || b.p.bannerUrl.isNotEmpty()) BannerOf(b.p, Modifier.fillMaxWidth().height(170.dp)) else Box(Modifier.fillMaxWidth().height(170.dp)); TopIcons(); Avatar(b.p, 122.dp, Modifier.align(Alignment.BottomCenter).offset(y = 38.dp), animate = true) }
-    Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Name(b.p, size = 25f, weight = FontWeight.Medium); Under(b, TextAlign.Center); Txt(b.line, size = 14f, color = s.muted); Badges(b.p.badges, Modifier.padding(top = 5.dp)) }
-    Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(9.dp)) { for (a in b.actions) Column(Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).border(1.dp, s.line, RoundedCornerShape(13.dp)).clickable(onClick = a.go).padding(vertical = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { Icon(a.icon, null, Modifier.size(23.dp), s.accent); Txt(a.label, size = 14f, color = s.text) } }
-    val gap: @Composable () -> Unit = { Box(Modifier.fillMaxWidth().height(8.dp).background(Color.Black.copy(alpha = .3f))) }
-    BioPart(b, "About"); gap(); MediaPart(b); NowPart(b); TimePart(b)
-    Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) { Icon(Ic.lock, null, Modifier.size(21.dp), s.muted); Txt("Messages are saved on this phone, not on a server.", size = 14f, color = s.muted) }
-    gap(); PeoplePart(b); SincePart(b); gap(); ManagePart(b)
-}
+private fun Wide(a: Act, bg: Color, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(bg).clickable(role = Role.Button, onClick = a.go).height(38.dp).padding(horizontal = 6.dp), Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) { Icon(a.icon, null, Modifier.size(17.dp), Color.White); Txt(a.label, size = 14f, color = Color.White, weight = FontWeight.SemiBold, lines = 1) }
 
 @Composable
 private fun TelegramProfile(b: Bits) {
-    val s = skin; val x = snap
-    Box(Modifier.fillMaxWidth().height(226.dp)) {
-        BannerOf(b.p, Modifier.fillMaxSize()); Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .25f), Color.Black.copy(alpha = .66f))))); TopIcons()
-        Row(Modifier.align(Alignment.BottomStart).padding(18.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { Avatar(b.p, 82.dp, animate = true); Column { Name(b.p, size = 22f, weight = FontWeight.Medium, color = Color.White); Txt(b.line, size = 14f, color = Color.White.copy(alpha = .75f), lines = 2) } }
+    val s = skin; val x = snap; val on = b.status == "online"; val dressed = b.p.banner.isNotEmpty() || b.p.bannerUrl.isNotEmpty(); val tint = hue(b.p.hue)
+    Box(Modifier.fillMaxWidth()) {
+        if (dressed) { BannerOf(b.p, Modifier.matchParentSize()); Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .3f), Color.Black.copy(alpha = .66f))))) }
+        else Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(lerp(tint, Color.Black, .32f), lerp(tint, Color.Black, .62f)))))
+        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 30.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Avatar(b.p, 94.dp, animate = true); Spacer(Modifier.height(12.dp))
+            Name(b.p, size = 22f, weight = FontWeight.SemiBold, color = Color.White, align = TextAlign.Center)
+            Txt(b.line.replaceFirstChar { it.lowercase() }, Modifier.padding(start = 24.dp, end = 24.dp, top = 2.dp), 14f, Color.White.copy(alpha = if (on) .95f else .72f), lines = 2, align = TextAlign.Center)
+            Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 17.dp), Arrangement.spacedBy(8.dp)) { for (a in b.actions) Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .14f)).clickable(role = Role.Button, onClick = a.go).padding(vertical = 9.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Icon(a.icon, null, Modifier.size(23.dp), Color.White); Txt(a.label, size = 12.5f, color = Color.White, weight = FontWeight.Medium, lines = 1) } }
+        }
+        TopIcons()
     }
-    Quad(b.actions)
+    Spacer(Modifier.height(7.dp))
     Part {
         @Composable fun Row2(v: String, k: String, rich: Boolean = false) { Column(Modifier.padding(vertical = 3.dp)) { Txt(v, size = 16f, color = s.bright, rich = rich); Txt(k, size = 13f, color = s.muted) } }
         if (b.friend?.nick?.isNotEmpty() == true) Row2(b.friend.name, "Name")
-        Row2("@${b.p.username}", "Username"); if (b.p.bio.isNotEmpty()) Row2(b.p.bio, "Bio", true); if (b.p.pronouns.isNotEmpty()) Row2(b.p.pronouns, "Pronouns"); if (b.person != null) Row2(Clock.theirs(b.person, x.now), "Local time")
+        if (b.p.bio.isNotEmpty()) Row2(b.p.bio, "Bio", true); Row2("@${b.p.username}", "Username"); if (b.p.pronouns.isNotEmpty()) Row2(b.p.pronouns, "Pronouns"); if (b.person != null) Row2(Clock.theirs(b.person, x.now), "Local time")
         Badges(b.p.badges)
     }
     NowPart(b); MediaPart(b); PeoplePart(b); SincePart(b); ManagePart(b)
 }
 
 @Composable
-private fun Quad(acts: List<Act>) = Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), Arrangement.spacedBy(8.dp)) { for (a in acts) Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(skin.card).clickable(onClick = a.go).padding(vertical = 11.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) { Icon(a.icon, null, Modifier.size(23.dp), skin.link); Txt(a.label, size = 13f, color = skin.link, weight = FontWeight.Medium, lines = 1) } }
-
-@Composable
 private fun SignalProfile(b: Bits) {
     val s = skin
-    Box(Modifier.fillMaxWidth()) { if (b.p.banner.isNotEmpty() || b.p.bannerUrl.isNotEmpty()) BannerOf(b.p, Modifier.fillMaxWidth().height(126.dp)); TopIcons(s.bright) }
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) { Avatar(b.p, 84.dp, animate = true); Spacer(Modifier.height(5.dp)); Name(b.p, size = 25f, weight = FontWeight.Medium); Under(b, TextAlign.Center); Badges(b.p.badges) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally)) { for (a in b.actions) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(52.dp).clip(CircleShape).background(s.input).clickable(onClick = a.go), Alignment.Center) { Icon(a.icon, a.label, Modifier.size(23.dp), s.bright) }; Txt(a.label, size = 12.5f, color = s.soft) } }
-    Line(); if (b.p.bio.isNotEmpty()) Part { Txt(b.p.bio, size = 16f, rich = true) }
-    Item(Ic.lock, "Saved on this phone", "Not end-to-end encrypted. Gemini reads messages to answer them.")
-    NowPart(b); MediaPart(b); TimePart(b); Line(); PeoplePart(b); SincePart(b); Line(); ManagePart(b)
-}
-
-@Composable
-private fun ContactCard(b: Bits) {
-    val s = skin; val x = snap
-    Box(Modifier.fillMaxWidth().height(330.dp)) {
-        BannerOf(b.p, Modifier.fillMaxSize()); Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .1f), Color.Black.copy(alpha = .75f))))); TopIcons()
-        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) { Avatar(b.p, 112.dp, animate = true); Spacer(Modifier.height(4.dp)); Name(b.p, size = 31f, weight = FontWeight.Bold, color = Color.White); Under(b, TextAlign.Center); Badges(b.p.badges) }
-    }
-    Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp)) { for (a in b.actions) Column(Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).background(s.card).clickable(onClick = a.go).padding(vertical = 10.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Icon(a.icon, null, Modifier.size(22.dp), s.accent); Txt(a.label.lowercase(), size = 12f, color = s.accent, lines = 1) } }
-    val wrap: @Composable (String, String, Boolean) -> Unit = { k, v, rich -> Column(Modifier.padding(horizontal = 14.dp, vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(s.corner)).background(s.card).padding(14.dp), Arrangement.spacedBy(3.dp)) { Txt(k, size = 13f, color = s.muted); Txt(v, size = 16.5f, color = s.bright, rich = rich) } }
-    NowPart(b); if (b.p.bio.isNotEmpty()) wrap("note", b.p.bio, true); wrap("username", b.p.username, false); if (b.p.pronouns.isNotEmpty()) wrap("pronouns", b.p.pronouns, false); if (b.person != null) wrap("local time", "${Clock.theirs(b.person, x.now)}, ${Clock.theirDay(b.person, x.now)}", false)
-    MediaPart(b); PeoplePart(b); SincePart(b); ManagePart(b)
-}
-
-@Composable
-private fun SlackPane(b: Bits) {
-    val s = skin; val x = snap; val u = ui
-    Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) { Txt("Profile", Modifier.weight(1f), 19f, s.bright, FontWeight.Black); IconBtn(Ic.x, "Close", tint = s.bright) { u.back() } }
-    Line()
-    Box(Modifier.fillMaxWidth().height(224.dp), Alignment.BottomStart) { if (b.p.banner.isNotEmpty() || b.p.bannerUrl.isNotEmpty()) BannerOf(b.p, Modifier.fillMaxWidth().height(130.dp).align(Alignment.TopStart)); Avatar(b.p, 164.dp, Modifier.padding(start = 20.dp, bottom = 6.dp), animate = true) }
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 9.dp), Arrangement.spacedBy(5.dp)) {
-        Name(b.p, size = 25f, weight = FontWeight.Black); if (b.friend?.nick?.isNotEmpty() == true) Txt(b.friend.name, color = s.soft); if (b.p.pronouns.isNotEmpty()) Txt(b.p.pronouns, color = s.muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { StatusDot(b.status, 14.dp); Txt(b.line, color = s.text) }
-        if (b.person != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Ic.clock, null, Modifier.size(14.dp), s.muted); Txt("${Clock.theirs(b.person, x.now)} local time") }
-        Badges(b.p.badges, Modifier.padding(top = 4.dp))
-        Row(Modifier.padding(top = 9.dp), Arrangement.spacedBy(8.dp)) { for (a in b.actions) Row(Modifier.weight(1f).clip(RoundedCornerShape(7.dp)).border(1.dp, Color(0xFF565856), RoundedCornerShape(7.dp)).clickable(onClick = a.go).padding(vertical = 10.dp), Arrangement.Center, Alignment.CenterVertically) { Txt(a.label, size = 14.5f, color = s.bright, weight = FontWeight.Black, lines = 1) } }
-    }
-    Line(Modifier.padding(vertical = 8.dp))
-    Part("Contact information") { Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(38.dp).background(s.card, RoundedCornerShape(8.dp)), Alignment.Center) { Icon(Ic.user, null, Modifier.size(20.dp), s.soft) }; Column { Txt("Username", size = 13f, color = s.muted); Txt(b.p.username, color = s.link) } } }
-    BioPart(b); NowPart(b); MediaPart(b); Line(Modifier.padding(vertical = 8.dp)); PeoplePart(b); SincePart(b); ManagePart(b)
-}
-
-@Composable
-private fun LanternProfile(b: Bits) {
-    val s = skin; val lit = b.status != "offline"
     Box(Modifier.fillMaxWidth()) {
-        if (b.p.banner.isNotEmpty() || b.p.bannerUrl.isNotEmpty()) { BannerOf(b.p, Modifier.fillMaxWidth().height(250.dp)); Box(Modifier.fillMaxWidth().height(250.dp).background(Brush.verticalGradient(listOf(Color.Transparent, if (b.p.theme.isEmpty()) s.deep else profileColors(b.p).first())))) }
-        Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.width(1.5.dp).height(58.dp).background(Color(0xFF6D8B88)))
-            // The picture hangs inside a lantern that is lit while they are around.
-            Box(Modifier.size(178.dp).background(if (lit) Brush.radialGradient(listOf(Color(0xB3FF9A3C), Color(0x00FF9A3C))) else Brush.radialGradient(listOf(Color(0x22FFFFFF), Color.Transparent))), Alignment.Center) { Box(Modifier.background(if (lit) Color(0xFF8A4B1C) else s.card, RoundedCornerShape(48, 48, 40, 40)).padding(15.dp)) { Avatar(b.p, 104.dp, status = b.status, ring = if (lit) Color(0xFF8A4B1C) else s.card, animate = true) } }
-            Name(b.p, size = 30f, weight = FontWeight.ExtraBold); Under(b, TextAlign.Center); Badges(b.p.badges, Modifier.padding(top = 6.dp)); Txt(b.line, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = if (b.presence?.rich != null) s.link else s.soft, align = TextAlign.Center)
-        }
-        TopIcons()
+        if (b.p.banner.isNotEmpty() || b.p.bannerUrl.isNotEmpty()) BannerOf(b.p, Modifier.fillMaxWidth().height(126.dp))
+        Row(Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) { val u = ui; IconBtn(Ic.back, "Back", tint = s.bright, box = 48.dp) { u.back() } }
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)) { b.actions.forEachIndexed { i, a -> Row(Modifier.clip(RoundedCornerShape(22.dp, 22.dp, 22.dp, 7.dp)).background(if (i == 0) s.accent else s.button).clickable(onClick = a.go).padding(horizontal = 17.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon(a.icon, null, Modifier.size(19.dp), Color.White); Txt(a.label, size = 15f, color = Color.White, weight = FontWeight.Bold, lines = 1) } } }
-    NowPart(b); BioPart(b); TimePart(b); PeoplePart(b); MediaPart(b); SincePart(b); ManagePart(b)
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(3.dp), Alignment.CenterHorizontally) { Avatar(b.p, 88.dp, animate = true); Spacer(Modifier.height(9.dp)); Row(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Name(b.p, Modifier.weight(1f, false), size = 24f, weight = FontWeight.Normal); if (b.person != null) Icon(Ic.next, null, Modifier.size(16.dp), s.muted) }; Under(b, TextAlign.Center); if (b.line.isNotEmpty()) Txt(b.line, size = 14.5f, color = s.soft, align = TextAlign.Center); Badges(b.p.badges, Modifier.padding(top = 5.dp)) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 19.dp), Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally)) { for (a in b.actions) Column(Modifier.width(66.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) { Box(Modifier.size(width = 60.dp, height = 46.dp).clip(RoundedCornerShape(23.dp)).background(s.input).clickable(onClickLabel = a.label, onClick = a.go), Alignment.Center) { Icon(a.icon, a.label, Modifier.size(23.dp), s.bright) }; Txt(a.label, size = 12.5f, color = s.soft, lines = 1) } }
+    Inset(); if (b.p.bio.isNotEmpty()) Part { Txt(b.p.bio, size = 16f, rich = true) }
+    Item(Ic.lock, "Saved on this phone", "Not end-to-end encrypted. Gemini reads messages to answer them.")
+    NowPart(b); MediaPart(b); TimePart(b); Inset(); PeoplePart(b); SincePart(b); Inset(); ManagePart(b)
 }
+
+/** The divider Signal puts between groups of rows. */
+@Composable
+fun Inset() = Box(Modifier.padding(horizontal = 23.dp, vertical = 11.dp).fillMaxWidth().height(1.dp).background(skin.line))
 
 // ============================================================ the dossier: how a friend works underneath
 @OptIn(ExperimentalLayoutApi::class)
@@ -326,7 +290,7 @@ fun DossierScreen(id: String) {
     LaunchedEffect(Unit) { while (true) { delay(1000 - System.currentTimeMillis() % 1000); now = System.currentTimeMillis() } }
     val vault by remember(id) { g.repo.db.vault().watch(id) }.collectAsStateWithLifecycle(emptyList())
     val plans by remember(id) { g.repo.db.vault().watchPlans(id) }.collectAsStateWithLifecycle(emptyList())
-    val lore by produceState(emptyList<Lore>(), id) { value = g.repo.db.vault().lore().filter { it.a == id || it.b == id }.take(6) }
+    val lore by produceState(emptyList<Lore>(), id) { value = g.repo.lore().filter { it.a == id || it.b == id }.take(6) }
     val prompt by produceState("", f, vault) { value = g.engine.prompts.system(f, System.currentTimeMillis()) }
     var open by remember { mutableStateOf(false) }
     val p = f.role; val country = World.country(f.country); val minute = x.now

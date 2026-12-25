@@ -2,6 +2,7 @@ package app.nookdm.chat.engine
 
 import app.nookdm.chat.data.Message
 import app.nookdm.chat.data.Person
+import app.nookdm.chat.net.withoutThoughts
 import kotlin.random.Random
 
 private val IC = RegexOption.IGNORE_CASE
@@ -72,7 +73,7 @@ fun humanize(p: Person, bubbles: List<String>, before: Message?, now: Long, heav
 /** A believable slip in one word, with the fix: the wrong text and the right word. */
 fun slip(t: String): Pair<String, String>? {
     if ("http" in t || "www" in t) return null
-    val w = Regex("[a-z]{4,}").findAll(t).toList().ifEmpty { return null }.pick()
+    val w = Regex("[A-Za-z][a-z]{3,}").findAll(t).toList().ifEmpty { return null }.pick()
     val s = w.value
     val i = 1 + Random.nextInt(s.length - 2)
     val bad = if (s[i] != s[i + 1] && chance(.65)) s.substring(0, i) + s[i + 1] + s[i] + s.substring(i + 2) else s.removeRange(i, i + 1)
@@ -87,7 +88,7 @@ data class Parsed(val react: String = "", val bubbles: List<String> = emptyList(
 fun cleanBubble(p: Person, raw: String): String {
     val nm = listOf(p.name, p.username).joinToString("|") { Regex.escape(it) }
     var b = raw.trim().replace(Regex("^(?:$nm)\\s*:\\s*", IC), "").replace(Regex("^[-*•]\\s+"), "")
-        .replace(Regex("^\\((?:app information|you deleted|shared the song|sent a|replying to|reacted|chat opened|continue the|gifted|voice note)[^)]*\\)\\s*", IC), "")
+        .replace(Regex("^\\((?:app information|you deleted|shared the song|shared a|sent a|replying to|reacted|chat opened|continue the|gifted|voice note)[^)]*\\)\\s*", IC), "")
     b = b.replace(Regex("\\s*[—―]\\s*"), ", ").replace(Regex("\\s+–\\s+"), ", ").replace(Regex("\\*\\*(.+?)\\*\\*"), "$1").replace(Regex("^#+\\s+"), "")
     if (Regex("^[\"“][^\"“”]*[\"”]$").matches(b)) b = b.substring(1, b.length - 1)
     if (b.length < 160 && Regex("[^.]\\.$").containsMatchIn(b)) b = b.dropLast(1)
@@ -96,7 +97,7 @@ fun cleanBubble(p: Person, raw: String): String {
 
 fun parseReply(p: Person, raw: String, before: Message?, now: Long, heavy: Boolean = false): Parsed {
     var react = ""; var vibe = 0; var gn = false; var voice = ""; var unsend = ""
-    var t = Regex("\\[\\s*REACT\\s*:?\\s*([^\\]]*)\\]", IC).replace(raw) { m -> if (react.isEmpty()) react = Emoji.first(m.groupValues[1]); " " }
+    var t = Regex("\\[\\s*REACT\\s*:?\\s*([^\\]]*)\\]", IC).replace(withoutThoughts(raw)) { m -> if (react.isEmpty()) react = Emoji.first(m.groupValues[1]); " " }
     t = Regex("\\[\\s*VIBE\\s*:?\\s*([+-]?\\d)?[^\\]]*\\]", IC).replace(t) { m -> vibe = (m.groupValues[1].toIntOrNull() ?: 0).coerceIn(-2, 2); " " }
     t = Regex("\\[\\s*GN\\s*\\]", IC).replace(t) { gn = true; " " }
     t = Regex("\\[\\s*UNSEND\\s*:?\\s*([^\\]]*)\\]", IC).replace(t) { m -> if (unsend.isEmpty()) unsend = cleanBubble(p, m.groupValues[1]); " ||| " }

@@ -163,7 +163,7 @@ ${if (known.isEmpty()) "- nothing yet" else known.joinToString("\n") { "- (${VAU
 ${World.data.retention[p.memory]} Bring a memory up only when it fits, casually, or to tease them about a habit. Never list memories.
 ${if (due != null) "They told you before: \"${due.text}\". It should have happened by now, and you haven't asked yet." else if (soon.isNotEmpty()) "They have this coming up: ${soon.joinToString("; ") { "\"${it.text}\"" }}." else ""}
 ${clocks(p, now)} $status
-${circleText(p, repo.db.vault().lore(), now)}
+${circleText(p, repo.lore(), now)}
 $RULES
 
 HIDDEN TAGS (removed before sending, write them exactly like this)
@@ -183,15 +183,15 @@ Write only the tags and the message text."""
             return "(app information: they just accepted your friend request. You sent it${if (m != null) " because ${m.name} gave you their username or talked about them. Mention ${m.name}" else " after seeing them around somewhere online. You don't know them at all"}. Send one short first message in your own voice. No introduction speech.)" to null
         }
         duePlan(repo.db.vault().plans(p.id), now)?.let { return "(app information: you're texting first. Earlier they told you: \"${it.text}\". It should have happened by now. Ask how it went, in very few words, in your own way.)" to it }
-        if (p.tier > 0 && chance(.03)) {
-            val m = repo.mutuals(p).randomOrNull()
-            return "(app information: you're about to text the wrong chat by accident. Send one short message clearly meant for ${m?.name ?: "someone else, like a sibling or a coworker"}, about something ordinary, then ||| and a short correction like: mb wrong chat)" to null
-        }
+        if (p.tier > 0 && chance(.03)) return wrongChat(p) to null
         val b = Life.busy(p, now)
         if (p.tier > 0 && b.isNotEmpty() && chance(.12)) return "(app information: you're $b and texting first. You just saw something you wish you could show them. Say what it is in a few words and that you cant send a pic rn, with a lazy reason if any.)" to null
         val quiet = repo.me.status == "dnd" && p.attach == "clingy" && now - repo.me.statusSince > 3 * HOUR
         return "(app information: nobody has texted in a while and you're texting first. One short message, maybe two. ${if (quiet) "You might ask why they've been on do not disturb for so long." else NUDGES.pick()} Don't repeat anything you already said, and don't ask how they are.)" to null
     }
+
+    fun wrongChat(p: Person) = "(app information: you're about to text the wrong chat by accident. Send one short message clearly meant for ${repo.mutuals(p).randomOrNull()?.name ?: "someone else, like a sibling or a coworker"}, about something ordinary, then ||| and a short correction like: mb wrong chat)"
+    fun gossip(l: Lore) = "(app information: you're texting first because you just heard this and have to tell someone: \"${l.text}\". Pass it on in one or two short messages in your own words, with your own take on it.)"
 
     fun memory(p: Person, known: List<Memory>, log: String, now: Long): String {
         val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
@@ -216,21 +216,21 @@ Answer with one JSON object, every key an array, usually 0 to 3 new entries in t
 "plans": things USER said they will do on a certain day, as objects {"t": "what, in USER's words", "day": "YYYY-MM-DD"}"""
     }
 
-    fun identity(p: Persona, c: Country): String = """Invent a believable Discord profile for a fictional adult, age ${p.age}, living in ${c.name}. Private background, do not quote it: ${p.who} Style: ${p.voice}
+    /** The display name is picked by the app, so names stay as mixed as they are in real life. */
+    fun identity(p: Persona, c: Country, first: String): String = """Invent a believable profile in a chat app for a fictional adult named $first, age ${p.age}, living in ${c.name}. Private background, do not quote it: ${p.who} Style: ${p.voice}
 
 Return one JSON object with exactly these string keys:
-"name": display name. Realistic and modern. Often a plain lowercase first name common in ${c.name}, a nickname or a single odd word. Sometimes (about 1 in 3) use a subtle stylized unicode font such as serif italic (𝑚𝑖𝑟𝑎), small caps (ᴍɪʀᴀ) or sans bold (𝗺𝗶𝗿𝗮), or one minimal symbol from: ˙ ⋆ ﹒ ᶻ ✦ ₓ _ .
 "username": 3 to 18 characters, only a-z 0-9 . _ such as an abbreviated name, two quiet words joined together, or an inside joke. At most 2 digits.
 "pronouns": like "she/her", "he/him", "they/them", or "".
 "bio": what a real person would write. Very short: a vague lyric-like line of your own, an inside joke, a few minimal words, maybe in ${c.lang}, or "". No hashtags, no "just a", no list of hobbies.
-"custom": custom status of 1 to 5 words, or "".
+"custom": custom status of 1 to 4 low effort lowercase words, or "".
 
 Never use gamer cliches such as ShadowSlayer99, ProGamerX or DarkWolf. No shadow, dark, slayer, wolf, killer, pro, xX, or long numbers. Random seed: ${World.data.names.pick()}, ${World.data.words.getValue(p.cat).pick()}, ${Random.nextInt(9999)}. Do not reuse the seed words directly."""
 
     suspend fun group(g: Group, speakers: List<Person>, nudge: Boolean, serious: Boolean, now: Long): String {
         val all = repo.members(g)
         val ids = all.map { it.id }.toSet()
-        val near = repo.db.vault().lore().filter { !it.tell && it.a in ids && it.b in ids }.sortedBy { it.ts }.takeLast(3)
+        val near = repo.lore().filter { !it.tell && it.a in ids && it.b in ids }.sortedBy { it.ts }.takeLast(3)
         val x = Random.nextDouble()
         val twist = when {
             serious || speakers.size < 2 -> ""
@@ -258,7 +258,7 @@ $RULES
 - Someone who doesn't know something about USER must not act like they do.
 $twist
 ${if (nudge) "Nobody has written for a while. One of them brings something up and maybe another answers. USER may not be there." else "Continue after the last message."}
-Return a JSON array of 1 to 5 objects in the order they are sent: {"who": username, "text": one short message}. Only the usernames listed above."""
+Return a JSON array of 1 to 5 objects in the order they are sent: {"who": username, "text": one short message}. When one answers a specific earlier message instead of the last one, add "re": the first few words of that message, copied exactly. Use "re" rarely. Only the usernames listed above."""
     }
 
     // ---------- the chat itself, as Gemini reads it ----------
@@ -268,6 +268,7 @@ Return a JSON array of 1 to 5 objects in the order they are sent: {"who": userna
             m.deleted -> "(you deleted a message right after sending it)"
             x == null -> ""
             x.type == Media.MUSIC -> "(shared the song \"${x.title}\" by ${x.by})"
+            x.type == Media.LINK -> "(shared a ${x.kind} ${if (x.kind == "Reddit") "post" else if (x.kind == "SoundCloud") "track" else if (x.kind == "Pinterest") "board" else "video"}: \"${x.title}\" from ${x.by})"
             x.type == Media.VOICE -> "(voice note) ${x.title}"
             x.type == Media.GIFT -> "(gifted you the profile item \"${Catalog.find(x.kind, x.title)?.name ?: "something"}\", you are wearing it now)"
             else -> "(sent a ${when (x.type) { Media.GIF -> "GIF"; Media.STICKER -> "sticker"; else -> "photo" }}${if (x.title.isEmpty()) "" else ": ${x.title}"})"

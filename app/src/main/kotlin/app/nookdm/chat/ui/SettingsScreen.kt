@@ -55,6 +55,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nookdm.chat.BuildConfig
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
+import app.nookdm.chat.engine.Dev
+import app.nookdm.chat.data.Device
+import app.nookdm.chat.data.Backup
+import app.nookdm.chat.data.AuthState
 import app.nookdm.chat.backup.BackupStore
 import app.nookdm.chat.data.ApiKeys
 import app.nookdm.chat.data.ME
@@ -75,61 +83,54 @@ import kotlinx.coroutines.launch
 
 private class PageInfo(val id: String, val title: String, val note: String, val icon: ImageVector, val hue: Long)
 private val PAGES = listOf(
-    PageInfo("keys", "API Keys", "Gemini, KLIPY, photo services", Ic.key, 0xFFFF9F0A), PageInfo("look", "Appearance", "Theme, wallpaper, effects", Ic.paint, 0xFFBF5AF2), PageInfo("notif", "Notifications & Sounds", "Sounds, vibration, who texts first", Ic.bell, 0xFFFF453A),
-    PageInfo("status", "Status & Activity", "Presence and custom status", Ic.smile, 0xFF30D158), PageInfo("chat", "Chat & Accessibility", "Text size, spacing, buttons", Ic.text, 0xFF0A84FF), PageInfo("data", "Data & Backup", "Automatic backup, export, import", Ic.down, 0xFF3E9FC4), PageInfo("about", "App Info", "Version and what's new", Ic.info, 0xFF8E8E93),
+    PageInfo("account", "Account", "Email, password, switch account", Ic.face, 0xFF3B8DE0), PageInfo("keys", "API Keys", "Gemini, KLIPY, photo services", Ic.key, 0xFFF09A37), PageInfo("look", "Appearance", "Theme, wallpaper, effects", Ic.paint, 0xFF9B6BDF),
+    PageInfo("notif", "Notifications", "Sounds, vibration, who texts first", Ic.bell, 0xFFE5534B), PageInfo("status", "Status & Activity", "Presence and custom status", Ic.smile, 0xFF3FAE5A), PageInfo("chat", "Chats", "Text size, spacing, buttons", Ic.msg, 0xFF31A6C7),
+    PageInfo("data", "Data & Backup", "Automatic backup, export, import", Ic.box, 0xFF4F7FD9), PageInfo("about", "App Info", "Version, credits", Ic.info, 0xFF7F8A96), PageInfo("dev", "Developer Mode", "Until you close Nook", Ic.code, 0xFF5B6470),
 )
 private fun page(id: String) = PAGES.first { it.id == id }
 
 @Composable
-private fun PageRow(id: String, tiles: Boolean = false, notes: Boolean = false) {
-    val p = page(id); val x = snap; val u = ui
-    val value = when (id) { "keys" -> x.geminiState(); "look" -> skin.name; "status" -> statusName(x.me.status); "about" -> BuildConfig.VERSION_NAME; else -> "" }
-    Item(p.icon, p.title, if (notes) p.note else "", tile = if (tiles) Color(p.hue) else null, onClick = { u.page(id) }) { if (value.isNotEmpty() && !notes) Txt(value, size = 14f, color = if (id == "keys") (if (value == "Working") Online else if (value == "Not set") Idle else skin.muted) else skin.muted, lines = 1); if (!notes) Next() }
+private fun PageRow(id: String, tiles: Boolean = false) {
+    val p = page(id); val x = snap; val u = ui; val s = skin
+    val value = when (id) { "keys" -> x.geminiState(); "look" -> s.name; "status" -> statusName(x.me.status); "about" -> BuildConfig.VERSION_NAME; else -> "" }
+    Item(p.icon, p.title, tile = if (tiles) Color(p.hue) else null, onClick = { u.page(id) }) { if (value.isNotEmpty() && (s.id != "signal" || id == "keys")) Txt(value, size = if (s.flat) 13f else 14.5f, color = if (id == "keys") (if (value == "Working") Online else if (value == "Not set") Idle else s.muted) else s.muted, lines = 1); if (s.flat) Next() }
 }
 
 /** The settings home. Every theme lays it out the way that app does. */
 @Composable
 fun SettingsTab() {
-    val s = skin; val u = ui; val x = snap; val me = x.me
-    val about = me.custom.ifEmpty { me.bio.lineSequence().firstOrNull().orEmpty().ifEmpty { "Add a status" } }
+    val s = skin; val u = ui; val x = snap; val me = x.me; val scroll = rememberScrollState()
     val edit = { u.show(Sheet.EditMe) }; val view = { u.profile(ME) }
-    @Composable fun Rows(vararg ids: String, tiles: Boolean = false, notes: Boolean = false) = Card { for (i in ids) PageRow(i, tiles, notes) }
-    @Composable fun Gap(h: Int = 12) = Spacer(Modifier.height(h.dp))
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(endSpace)) {
+    var q by remember { mutableStateOf("") }
+    val email = (x.auth as? AuthState.SignedIn)?.account?.email
+    @Composable fun Rows(vararg ids: String, tiles: Boolean = false) = Card { ids.forEachIndexed { i, id -> if (i > 0) Gap(); PageRow(id, tiles) } }
+    @Composable fun News(tile: Boolean = false) = Item(Ic.spark, "What's New", tile = if (tile) Color(0xFFE0669E) else null, onClick = { u.show(Sheet.WhatsNew) }) { if (s.flat) Next() }
+    val up by remember { derivedStateOf { scroll.value > 0 } }
+    LaunchedEffect(up) { u.lifted = up }
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(endSpace)) {
         when (s.id) {
-            "whatsapp" -> {
-                Row(Modifier.fillMaxWidth().clickable(onClick = view).padding(16.dp), Arrangement.spacedBy(15.dp), Alignment.CenterVertically) { MeAvatar(62.dp, animate = true); Column(Modifier.weight(1f)) { Name(me, size = 20f, weight = FontWeight.Medium); Txt(about, size = 14f, color = s.muted, lines = 1) }; IconBtn(Ic.edit, "Edit profile", tint = s.accent, onClick = edit) }
-                Line(); Rows("keys", "status", "chat", "notif", "look", "data", "about", notes = true)
+            "signal" -> {
+                Row(Modifier.fillMaxWidth().clickable(onClick = edit).padding(start = 23.dp, end = 28.dp, top = 22.dp, bottom = 26.dp), Arrangement.spacedBy(22.dp), Alignment.CenterVertically) {
+                    MeAvatar(74.dp, animate = true); Column(Modifier.weight(1f)) { Name(me, size = 20f, weight = FontWeight.Normal); if (email != null) Txt(masked(email), size = 14f, color = s.muted, lines = 1); Txt(me.username, size = 14.5f, color = s.soft, lines = 1) }
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF595C6D)).clickable(onClickLabel = "View your profile", onClick = view), Alignment.Center) { Icon(Ic.eye, "View your profile", Modifier.size(20.dp), s.bright) }
+                }
+                Rows("account", "keys"); Inset(); Rows("look", "chat", "notif", "status", "data"); Inset(); Card { PageRow("about"); News(); if (x.dev) PageRow("dev") }
             }
             "telegram" -> {
-                Box(Modifier.fillMaxWidth().height(168.dp)) { BannerOf(me, Modifier.fillMaxSize()); Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .1f), Color.Black.copy(alpha = .62f))))); Row(Modifier.align(Alignment.BottomStart).padding(17.dp), Arrangement.spacedBy(15.dp), Alignment.CenterVertically) { MeAvatar(76.dp, animate = true); Column { Name(me, size = 21f, weight = FontWeight.Medium, color = Color.White); Txt("${statusName(me.status).lowercase()} • @${me.username}", size = 14f, color = Color.White.copy(alpha = .78f), lines = 1) } } }
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp)) { for ((i, n, go) in listOf(Triple(Ic.edit, "Edit", edit), Triple(Ic.smile, "Status") { u.page("status") }, Triple(Ic.eye, "View", view), Triple(Ic.shop, "Store") { u.go(Ui.STORE) })) Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(s.card).clickable(onClick = go).padding(vertical = 11.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) { Icon(i, null, Modifier.size(22.dp), s.link); Txt(n, size = 13f, color = s.link) } }
-                Rows("keys"); Gap(); Rows("notif", "data", "look", "chat", "status"); Gap(); Rows("about")
-            }
-            "signal" -> {
-                Row(Modifier.fillMaxWidth().clickable(onClick = edit).padding(horizontal = 18.dp, vertical = 16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { MeAvatar(62.dp, animate = true); Column(Modifier.weight(1f)) { Name(me, size = 20f, weight = FontWeight.Medium); Txt(about, size = 14f, color = s.muted, lines = 1) } }
-                Rows("keys", "status"); Line(Modifier.padding(vertical = 8.dp)); Rows("look", "chat", "notif"); Line(Modifier.padding(vertical = 8.dp)); Rows("data", "about"); Card { Item(Ic.user, "View profile", onClick = view) }
-            }
-            "imessage" -> {
-                Card { Row(Modifier.fillMaxWidth().clickable(onClick = edit).padding(14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { MeAvatar(58.dp, ring = s.card, animate = true); Column(Modifier.weight(1f)) { Name(me, size = 20f); Txt("Name, photo, bio and pronouns", size = 13.5f, color = s.muted) }; Next() }; Line(Modifier.padding(start = 14.dp)); Item(null, "View contact card", onClick = view) { Next() } }
-                Gap(22); Rows("keys", tiles = true); Gap(22); Rows("notif", "status", tiles = true); Gap(22); Rows("look", "chat", tiles = true); Gap(22); Rows("data", "about", tiles = true)
-            }
-            "slack" -> {
-                Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(15.dp), Alignment.CenterVertically) { MeAvatar(72.dp, animate = true); Column { Name(me, size = 20f, weight = FontWeight.Black); Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) { StatusDot(me.status, 11.dp); Txt(statusName(me.status), size = 14f, color = s.soft) } } }
-                Row(Modifier.padding(horizontal = 18.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, Color(0xFF565856), RoundedCornerShape(8.dp)).clickable { u.page("status") }.padding(13.dp), Arrangement.spacedBy(10.dp)) { Icon(Ic.smile, null, Modifier.size(20.dp), s.muted); Txt(me.custom.ifEmpty { "What's your status?" }, color = if (me.custom.isEmpty()) s.muted else s.text, lines = 1) }
-                Gap(); Rows("notif", "look", "chat"); Line(Modifier.padding(vertical = 8.dp)); Rows("keys", "data", "about"); Line(Modifier.padding(vertical = 8.dp)); Card { Item(Ic.edit, "Edit profile", onClick = edit); Item(Ic.user, "View profile", onClick = view) }
-            }
-            "lantern" -> {
-                Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { Box(Modifier.background(Brush.radialGradient(listOf(Color(0x80FF9A3C), Color.Transparent))).padding(26.dp).clickable(null, null, onClickLabel = "View profile", onClick = view)) { MeAvatar(100.dp, animate = true) }; Name(me, size = 27f, weight = FontWeight.ExtraBold); Txt(about, color = s.soft, align = TextAlign.Center, lines = 2); Gap(5); Btn("Edit profile", tone = Tone.SOFT, icon = Ic.edit, onClick = edit) }
-                for (two in listOf("look", "status", "notif", "chat", "keys", "data", "about").chunked(2)) Row(Modifier.padding(horizontal = 14.dp, vertical = 5.dp), Arrangement.spacedBy(10.dp)) { for (id in two) { val p = page(id); Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp, 20.dp, 20.dp, 7.dp)).background(s.card).clickable { u.page(id) }.padding(16.dp), Arrangement.spacedBy(4.dp)) { Icon(p.icon, null, Modifier.padding(bottom = 7.dp).size(25.dp), s.link); Txt(p.title, size = 15.5f, color = s.bright, weight = FontWeight.Bold); Txt(p.note, size = 13f, color = s.muted, lines = 2) } } }
+                Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 20.dp, bottom = 16.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
+                    Box(Modifier.clip(CircleShape).clickable(onClickLabel = "View your profile", onClick = view).padding(9.dp)) { MeAvatar(90.dp, animate = true) }
+                    Name(me, Modifier.padding(horizontal = 24.dp), size = 22f, weight = FontWeight.SemiBold); Txt((if (email != null) masked(email) + " • " else "") + "@${me.username}", Modifier.padding(horizontal = 24.dp), 14f, s.muted, lines = 1)
+                }
+                Card { for ((i, t, go) in listOf(Triple(Ic.edit, "Edit Profile", edit), Triple(Ic.smile, "Set Status") { u.page("status") })) Row(Modifier.fillMaxWidth().clickable(onClick = go).padding(horizontal = 19.dp, vertical = 13.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) { Icon(i, null, Modifier.size(23.dp), s.link); Txt(t, size = 16f, color = s.link) } }
+                Spacer(Modifier.height(12.dp)); Rows("account", "keys", tiles = true); Spacer(Modifier.height(12.dp)); Rows("notif", "data", "look", "chat", tiles = true); Spacer(Modifier.height(12.dp)); Card { PageRow("about", true); Gap(); News(true); if (x.dev) { Gap(); PageRow("dev", true) } }
             }
             else -> {
-                Column(Modifier.padding(horizontal = 14.dp).clip(RoundedCornerShape(18.dp)).background(Brush.verticalGradient(profileColors(me)))) {
-                    val ring = profileColors(me).first()
-                    Box(Modifier.fillMaxWidth().height(146.dp)) { BannerOf(me, Modifier.fillMaxWidth().height(104.dp)); Box(Modifier.align(Alignment.BottomStart).padding(start = 14.dp).background(ring, CircleShape).padding(5.dp)) { MeAvatar(78.dp, status = true, ring = ring, animate = true) } }
-                    Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) { Name(me, size = 22f, weight = FontWeight.ExtraBold); Txt(me.username + if (me.pronouns.isNotEmpty()) " • ${me.pronouns}" else "", size = 14.5f, color = s.soft); Badges(me.badges); Row(Modifier.padding(top = 11.dp), Arrangement.spacedBy(9.dp)) { Btn("Edit", Modifier.weight(1f), icon = Ic.edit, onClick = edit); Btn("View", Modifier.weight(1f), Tone.SOFT, Ic.eye, onClick = view) } }
-                }
-                Label("Setup"); Rows("keys"); Label("App settings"); Rows("look", "notif", "status", "chat"); Label("Support"); Rows("data", "about")
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SearchField(q, { q = it }) }
+                val hits = PAGES.filter { (it.id != "dev" || x.dev) && (it.title + " " + it.note).contains(q.trim(), true) }
+                if (q.isNotBlank()) { if (hits.isEmpty()) Empty("", "Nothing matches \"$q\".") else Rows(*hits.map { it.id }.toTypedArray()); return@Column }
+                Label("Account Settings"); Rows("account", "keys", "data"); Label("App Settings"); Rows("look", "notif", "status", "chat"); Label("What's New"); Card { News() }
+                Label(if (x.dev) "Developer Settings" else "Support"); if (x.dev) Rows("dev", "about") else Rows("about")
+                Spacer(Modifier.height(18.dp)); if (email != null) Card { Item(Ic.logout, "Log Out", danger = true, onClick = { u.logOut() }) }
             }
         }
     }
@@ -138,26 +139,26 @@ fun SettingsTab() {
 // ============================================================ pages
 @Composable
 fun SettingsPage(id: String) {
-    val s = skin
+    val s = skin; val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().background(s.deep)) {
-        Box(Modifier.background(if (s.id == "discord") s.deep else s.header).statusBarsPadding()) { PageBar(PAGES.find { it.id == id }?.title ?: "Settings") }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(top = 8.dp, bottom = 30.dp)) {
-            when (id) { "keys" -> Keys(); "look" -> Look(); "notif" -> Alerts(); "status" -> Status(); "chat" -> ChatPage(); "data" -> Data(); else -> About() }
+        Box(Modifier.background(if (s.id == "signal" && scroll.value > 0) s.card else s.deep).statusBarsPadding()) { PageBar(PAGES.find { it.id == id }?.title ?: "Settings") }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).imePadding().navigationBarsPadding().padding(top = 8.dp, bottom = 30.dp)) {
+            when (id) { "account" -> AccountPage(); "keys" -> Keys(); "look" -> Look(); "notif" -> Alerts(); "status" -> Status(); "chat" -> ChatPage(); "data" -> Data(); "dev" -> DevPage(); else -> About() }
         }
     }
 }
 
 @Composable
-private fun edit(): ((Settings) -> Settings) -> Unit { val u = ui; return { c -> u.model.run { u.graph.repo.editSettings(c) } } }
+fun edit(): ((Settings) -> Settings) -> Unit { val u = ui; return { c -> u.model.run { u.graph.repo.editSettings(c) } } }
 
 @Composable
-private fun Pad(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(horizontal = 16.dp, vertical = 9.dp), Arrangement.spacedBy(17.dp), content = content)
+fun Pad(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(horizontal = 16.dp, vertical = 9.dp), Arrangement.spacedBy(17.dp), content = content)
 
 @Composable
-private fun Pick(label: String, value: String, note: String = "", options: () -> List<Option>) = Column {
+fun Pick(label: String, value: String, note: String = "", options: () -> List<Option>) = Column {
     val s = skin; val u = ui
     Txt(label, Modifier.padding(bottom = 7.dp), 13.5f, s.soft, FontWeight.SemiBold)
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(s.card).border(1.dp, s.line, RoundedCornerShape(12.dp)).clickable { u.show(Sheet.Menu(label, options())) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Txt(value, Modifier.weight(1f), 16f, s.bright, lines = 1); Icon(Ic.down2, null, Modifier.size(18.dp), s.muted) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(s.input).clickable { u.show(Sheet.Menu(label, options())) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Txt(value, Modifier.weight(1f), 16f, s.bright, lines = 1); Icon(Ic.down2, null, Modifier.size(18.dp), s.muted) }
     if (note.isNotEmpty()) Txt(note, Modifier.padding(top = 7.dp), 13f, s.muted)
 }
 
@@ -199,30 +200,32 @@ private fun Keys() {
         Pick("Gemini model", names.find { it.first == x.settings.model }?.second ?: x.settings.model) { names.map { (id, n) -> Option(if (id == x.settings.model) Ic.check else Ic.spark, n) { change { it.copy(model = id) } } } }
         Field(custom, { custom = it; change { c -> c.copy(customModel = it.trim()) } }, label = "Custom model ID", hint = "Overrides the choice above", plain = true, max = 80)
     }
-    Card { SwitchItem(Ic.dice, "Switch to Flash-Lite when busy", "Used if the chosen model is rate limited", x.settings.fallback) { v -> change { it.copy(fallback = v) } } }
+    Card { SwitchItem(Ic.dice, "Switch to Flash-Lite when needed", "Used if the chosen model is busy or takes too long", x.settings.fallback) { v -> change { it.copy(fallback = v) } } }
 }
 
 @Composable
 private fun Look() {
     val s = skin; val x = snap; val change = edit(); val u = ui
     Label("Theme")
-    for (two in Skins.all.chunked(2)) Row(Modifier.padding(horizontal = 14.dp, vertical = 5.dp), Arrangement.spacedBy(10.dp)) {
-        for (t in two) {
+    Row(Modifier.padding(horizontal = 14.dp, vertical = 5.dp), Arrangement.spacedBy(9.dp)) {
+        for (t in Skins.all) {
             val on = t.id == s.id
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(s.card).border(2.dp, if (on) s.accent else Color.Transparent, RoundedCornerShape(14.dp)).clickable { change { it.copy(theme = t.id) }; u.graph.sounds.also { p -> if (x.settings.sounds) p.play(t.id, "receive") } }.padding(10.dp)) {
-                Column(Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(9.dp)).background(t.chat)) {
-                    Box(Modifier.fillMaxWidth().height(17.dp).background(t.header)); Column(Modifier.padding(8.dp), Arrangement.spacedBy(5.dp)) {
-                        if (t.flat) for (w in listOf(70, 48, 60)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(12.dp).background(t.accent, if (t.id == "slack") RoundedCornerShape(3.dp) else CircleShape)); Box(Modifier.width(w.dp).height(7.dp).background(t.soft.copy(alpha = .6f), CircleShape)) }
-                        else { Box(Modifier.width(56.dp).height(17.dp).background(t.them, RoundedCornerShape(8.dp))); Box(Modifier.align(Alignment.End).width(70.dp).height(17.dp).background(t.me, RoundedCornerShape(8.dp))) }
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(s.card).border(2.dp, if (on) s.link else Color.Transparent, RoundedCornerShape(14.dp)).clickable(role = Role.RadioButton, onClickLabel = t.name) { u.tab = Ui.YOU; change { it.copy(theme = t.id) }; u.graph.sounds.also { p -> if (x.settings.sounds) p.play(t.id, "receive") } }.padding(8.dp)) {
+                Column(Modifier.fillMaxWidth().height(138.dp).clip(RoundedCornerShape(9.dp)).background(t.chat).border(1.dp, t.hover, RoundedCornerShape(9.dp))) {
+                    if (t.id == "telegram") Row(Modifier.padding(5.dp), Arrangement.spacedBy(4.dp)) { Box(Modifier.size(15.dp).background(t.card, CircleShape)); Box(Modifier.weight(1f).height(15.dp).background(t.card, CircleShape)) }
+                    else Row(Modifier.fillMaxWidth().height(23.dp).background(t.header).padding(horizontal = 7.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Box(Modifier.size(11.dp).background(t.link, CircleShape)); Box(Modifier.size(34.dp, 5.dp).background(t.soft, CircleShape)) }
+                    Column(Modifier.weight(1f).padding(horizontal = 7.dp, vertical = 5.dp), Arrangement.spacedBy(if (t.flat) 6.dp else 4.dp, Alignment.Bottom)) {
+                        if (t.flat) for ((w, h) in listOf(46 to 1, 34 to 4, 52 to 2)) Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(12.dp).background(hue(h), CircleShape)); Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Box(Modifier.size((w * .6f).dp, 4.dp).background(t.bright, CircleShape)); Box(Modifier.size(w.dp, 4.dp).background(t.muted, CircleShape)) } }
+                        else { Box(Modifier.size(50.dp, 17.dp).background(t.them, RoundedCornerShape(8.dp))); Box(Modifier.align(Alignment.End).size(44.dp, 17.dp).background(t.me, RoundedCornerShape(8.dp))); Box(Modifier.align(Alignment.End).size(58.dp, 17.dp).background(t.me, RoundedCornerShape(8.dp))) }
                     }
+                    Box(Modifier.padding(6.dp).fillMaxWidth().height(14.dp).background(t.input, CircleShape))
                 }
-                Row(Modifier.padding(top = 9.dp), verticalAlignment = Alignment.CenterVertically) { Txt(t.name, Modifier.weight(1f), 15.5f, s.bright, FontWeight.Bold); if (on) Icon(Ic.check, "Selected", Modifier.size(18.dp), s.link) }; Txt(t.note, size = 12.5f, color = s.muted)
+                Row(Modifier.padding(top = 9.dp, bottom = 3.dp, start = 2.dp).height(21.dp), verticalAlignment = Alignment.CenterVertically) { Txt(t.name, Modifier.weight(1f), 14.5f, s.bright, FontWeight.Medium, 1); if (on) Icon(Ic.check, "Selected", Modifier.size(17.dp), s.link) }
             }
         }
-        if (two.size == 1) Spacer(Modifier.weight(1f))
     }
     Spacer(Modifier.height(14.dp))
-    Card { SwitchItem(Ic.img, "Chat wallpaper", "For WhatsApp, Telegram and Lantern", x.settings.wallpaper) { v -> change { it.copy(wallpaper = v) } }; SwitchItem(Ic.spark, "Animated effects", "Turn off to save battery", x.settings.motion) { v -> change { it.copy(motion = v) } } }
+    Card { SwitchItem(Ic.img, "Chat wallpaper", "The pattern behind Telegram chats", x.settings.wallpaper) { v -> change { it.copy(wallpaper = v) } }; SwitchItem(Ic.spark, "Animated effects", "Turn off to save battery", x.settings.motion) { v -> change { it.copy(motion = v) } } }
 }
 
 private val WAITS = listOf(5 to "5 minutes", 20 to "20 minutes", 60 to "1 hour", 120 to "2 hours", 360 to "6 hours", 720 to "12 hours", 1440 to "1 day", 2880 to "2 days")
@@ -272,31 +275,34 @@ private fun ChatPage() {
 
 @Composable
 private fun Data() {
-    val s = skin; val u = ui; val x = snap; val g = u.graph; val scope = rememberCoroutineScope(); val change = edit()
+    val s = skin; val u = ui; val x = snap; val g = u.graph; val scope = rememberCoroutineScope(); val dev = { c: (Device) -> Device -> u.model.run { g.repo.editDevice(c) } }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) u.model.run { val ok = runCatching { g.backup.export(uri) }.isSuccess; scope.launch { u.say(if (ok) "Backup saved" else "Couldn't write the backup file") } } }
-    val import = rememberPickBackup { b -> u.show(Sheet.Ask("Replace everything?", "This backup has ${count(b.people.count { it.relation == "friend" }, "friend")} and ${count(b.messages.size, "message")}. It replaces what's in the app now.", "Import", true) { u.home(); u.model.run { g.restore(b) }; u.say("Backup restored") }) }
+    val import = rememberPickBackup { b -> u.show(Sheet.Ask("Import this backup?", "This backup has ${b.about()}. " + (if (b.accounts.isEmpty()) "It replaces what's in this account now." else "It replaces those accounts on this phone and leaves any others alone.") + "", "Import", true) { u.home(); u.model.run { g.restore(b) }; u.say("Backup restored") }) }
     Label("Automatic")
-    Card { SwitchItem(Ic.box, "Save to Documents/Nook", "A few seconds after anything changes, and when you leave the app", x.settings.autosave) { v -> change { it.copy(autosave = v) } }; SwitchItem(Ic.key, "Include API keys", "The file isn't encrypted. Apps that can read your files could read the keys", x.settings.backupKeys) { v -> change { it.copy(backupKeys = v) } } }
+    Card { SwitchItem(Ic.box, "Save to Documents/Nook", "A few seconds after anything changes, and when you leave the app", x.device.autosave) { v -> dev { it.copy(autosave = v) } }; SwitchItem(Ic.key, "Include API keys", "The file isn't encrypted. Apps that can read your files could read the keys", x.device.backupKeys) { v -> dev { it.copy(backupKeys = v) } } }
     Pad {
-        val at = x.prefs.backupAt; val old = Build.VERSION.SDK_INT < 29
-        Txt(if (x.prefs.backupError.isNotEmpty()) "The last backup failed: ${x.prefs.backupError}" else if (at == 0L) "No backup yet." else "Last saved ${Clock.stamp(at, x.now)}." + if (old) " On Android 9 and older it goes in the app's own folder, which is deleted with the app. Export a copy to keep it." else "", size = 13.5f, color = if (x.prefs.backupError.isNotEmpty()) Danger else s.muted)
-        Btn("Back up now", Modifier.fillMaxWidth(), Tone.SOFT, Ic.down) { scope.launch { u.say(if (!x.settings.autosave) "Turn on the automatic backup first" else if (g.backup.write()) "Saved" else "Nothing was saved") } }
+        val at = x.device.backupAt; val old = Build.VERSION.SDK_INT < 29
+        Txt(if (x.device.backupError.isNotEmpty()) "The last backup failed: ${x.device.backupError}" else if (at == 0L) "No backup yet." else "Last saved ${Clock.stamp(at, x.now)}." + if (old) " On Android 9 and older it goes in the app's own folder, which is deleted with the app. Export a copy to keep it." else "", size = 13.5f, color = if (x.device.backupError.isNotEmpty()) Danger else s.muted)
+        Btn("Back up now", Modifier.fillMaxWidth(), Tone.SOFT, Ic.down) { scope.launch { u.say(if (!x.device.autosave) "Turn on the automatic backup first" else if (g.backup.write()) "Saved" else "Nothing was saved") } }
     }
     Label("By hand")
     Card {
-        Item(Ic.down, "Export all data", "Friends, memories, groups, chats, store items and settings", onClick = { export.launch("nook-backup-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))}.json") }) { Next() }
-        Item(Ic.up, "Import backup", "Replaces everything in the app. Older versions work too", onClick = { import() }) { Next() }
-        SwitchItem(Ic.key, "Include API keys in exports", "Anyone with the file could use them", x.settings.exportKeys) { v -> change { it.copy(exportKeys = v) } }
+        Item(Ic.down, "Export all data", "Every account with its friends, memories, chats, items and settings", onClick = { export.launch("nook-backup-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))}.json") }) { Next() }
+        Item(Ic.up, "Import backup", "Older versions work too", onClick = { import() }) { Next() }
+        SwitchItem(Ic.key, "Include API keys in exports", "Anyone with the file could use them", x.device.exportKeys) { v -> dev { it.copy(exportKeys = v) } }
     }
     Spacer(Modifier.height(16.dp))
-    Card { Item(Ic.trash, "Erase everything", danger = true, onClick = { u.show(Sheet.Ask("Erase everything?", "Every friend, chat, memory, store item, setting and key goes. The backup file in Documents/Nook stays until the next change overwrites it.", "Erase", true) { u.home(); u.model.run { g.eraseAll() }; u.say("Everything was erased") }) }) }
+    Card { Item(Ic.trash, "Erase everything", danger = true, onClick = { u.show(Sheet.Ask("Erase everything?", "Every account on this phone goes, with its friends, chats, items, settings and keys. The backup file in Documents/Nook stays until the next change overwrites it.", "Erase", true) { u.home(); u.model.run { g.eraseAll() }; u.say("Everything was erased") }) }) }
 }
+
+/** What is in a backup, in words. */
+fun Backup.about() = (if (accounts.isEmpty()) "" else count(accounts.size, "account") + ", ") + count(friends, "friend") + " and " + count(messages, "message")
 
 fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
 
 /** Opens Android's file picker in Documents/Nook and reads what you pick. */
 @Composable
-fun rememberPickBackup(onRead: (app.nookdm.chat.data.Backup) -> Unit): () -> Unit {
+fun rememberPickBackup(onRead: (Backup) -> Unit): () -> Unit {
     val u = ui; val scope = rememberCoroutineScope(); val done by rememberUpdatedState(onRead)
     val pick = rememberLauncherForActivityResult(object : ActivityResultContracts.OpenDocument() {
         override fun createIntent(context: android.content.Context, input: Array<String>) = super.createIntent(context, input).putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, BackupStore.START)
@@ -304,13 +310,23 @@ fun rememberPickBackup(onRead: (app.nookdm.chat.data.Backup) -> Unit): () -> Uni
     return { pick.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
 }
 
+/** Ten quick taps on the version open Developer Mode. It counts down from the sixth, so nobody lands there by accident. */
 @Composable
 private fun About() {
-    val s = skin; val u = ui
-    Card { Item(Ic.info, "Nook", "Version ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}"); Item(Ic.spark, "What's new", onClick = { u.show(Sheet.WhatsNew) }) { Next() } }
+    val s = skin; val u = ui; val x = snap
+    var taps by remember { mutableStateOf(0) }; var last by remember { mutableLongStateOf(0L) }
+    val tap = {
+        val now = android.os.SystemClock.uptimeMillis()
+        taps = if (now - last < 900) taps + 1 else 1; last = now
+        val left = 10 - taps
+        if (x.dev) { if (taps == 6) u.say("Developer Mode is already on") }
+        else if (left <= 0) { taps = 0; Dev.unlock(); u.buzz(30); u.say("Developer Mode is on until you close Nook") }
+        else if (left <= 4) { u.tick(); u.say(if (left == 1) "1 step away from Developer Mode..." else "$left steps away from Developer Mode...") }
+    }
+    Card { Item(Ic.info, "Nook app version", onClick = tap) { Txt("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", size = 13.5f, color = s.muted, lines = 1) }; Gap(); Item(Ic.spark, "What's New", onClick = { u.show(Sheet.WhatsNew) }) { Next() }; if (x.dev) { Gap(); PageRow("dev") } }
     Pad {
         Txt("Friends are AI characters written by Gemini. What you send is shared with Google to write their replies. Voice notes are written too, so they have no sound.", size = 14f, color = s.muted)
-        Txt("Nook isn't connected to Discord, WhatsApp, Telegram, Signal, Apple, Slack, Spotify, Google or KLIPY.", size = 14f, color = s.muted)
-        Txt("Emoji by [Twemoji](https://github.com/jdecked/twemoji), CC BY 4.0. GIFs and stickers by KLIPY. Fonts: Bricolage Grotesque, Inter, Figtree and Lato, SIL Open Font License.", size = 14f, color = s.muted, rich = true)
+        Txt("Your account and chats live on this phone, not on a server. Link cards that friends send are made up. Nook isn't connected to Discord, Signal, Telegram, Spotify, YouTube, TikTok, SoundCloud, Reddit, Pinterest, Google or KLIPY.", size = 14f, color = s.muted)
+        Txt("Emoji by [Twemoji](https://github.com/jdecked/twemoji), CC BY 4.0. GIFs and stickers by KLIPY. Font: Figtree, SIL Open Font License.", size = 14f, color = s.muted, rich = true)
     }
 }

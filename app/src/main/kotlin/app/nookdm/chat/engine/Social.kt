@@ -62,10 +62,9 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
         val c = World.country(life.country)
         var id = localIdentity(p, c)
         if (repo.keys.value.gemini.isNotBlank()) try {
-            val o = gemini.askJson(engine.prompts.identity(p, c))
-            val name = o.at("name").str().trim().take(32)
+            val o = gemini.askJson(engine.prompts.identity(p, c, id.first))
             val un = cleanUsername(o.at("username").str())
-            if (name.isNotEmpty() && un.length > 2 && !tasteless(name) && !tasteless(un) && repo.people.value.values.none { it.username == un }) id = Identity(name, un, o.at("pronouns").str().take(30), o.at("bio").str().take(190).replace(Regex("\\s*—\\s*"), ", "), o.at("custom").str().take(60))
+            if (un.length > 2 && !tasteless(un) && repo.people.value.values.none { it.username == un }) id = Identity(if (id.name == id.username) un else id.name, un, o.at("pronouns").str().take(30), o.at("bio").str().take(190).replace(Regex("\\s*—\\s*"), ", "), o.at("custom").str().take(60), id.first)
         } catch (e: CancellationException) { throw e } catch (e: Exception) { /* the built-in name list is fine */ }
         return withPicture(person(p, id, life, Relation.INCOMING))
     }
@@ -97,15 +96,19 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
             }
             if (repo.friends.size > 2 && chance(.12)) repo.link(repo.friends.shuffled().take(2).map { it.id })
             if (chance(.05)) inviteToGroup()
-            repo.db.vault().dropOldPlans(now - 3 * DAY)
-            repo.db.vault().dropOldLore(now - 30 * DAY)
+            repo.dropOld(now)
         } finally { rolling = false }
     }
 
-    /** Profiles drift the way real ones do: a new status every few days, a new look every few weeks. */
+    /** Custom statuses change a couple of times a day, by whatever is going on with someone. Nobody edits theirs while asleep. */
+    suspend fun rotate() {
+        val now = now()
+        for (f in repo.friends) if (now - f.customAt > (3 + hash("${f.id}${f.customAt}") * 13) * HOUR && Life.sleep(f, now) != Sleep.ASLEEP) repo.editPerson(f.id) { it.copy(customAt = now, custom = Life.custom(it, now)) }
+    }
+
+    /** Profiles drift the way real ones do: a new look every few weeks. */
     private fun evolve(p: Person, now: Long): Person {
-        var q = p
-        if (now - p.customAt > (3 + hash("${p.id}${p.customAt}") * 6) * DAY) q = q.copy(customAt = now, custom = if (chance(.3)) "" else p.role.acts.pick())
+        var q = p.copy(name = plainName(p.name))
         if (now - p.lookAt > (12 + hash("${p.id}${p.lookAt}") * 22) * DAY) {
             val new = withLook(p)
             q = q.copy(lookAt = now)
@@ -122,10 +125,10 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
     }
 
     /** Something small that happened between two friends who know each other. */
-    suspend fun rollLore() {
+    suspend fun rollLore(force: Boolean = false): Lore? {
         val now = now()
-        if (now - repo.prefs.value.lastLore < 9 * HOUR) return
-        val l = repo.links.value.filter { repo.friend(it.a) != null && repo.friend(it.b) != null }.randomOrNull() ?: return
+        if (!force && now - repo.prefs.value.lastLore < 9 * HOUR) return null
+        val l = repo.links.value.filter { repo.friend(it.a) != null && repo.friend(it.b) != null }.randomOrNull() ?: return null
         repo.editPrefs { it.copy(lastLore = now) }
         val (a, b) = listOf(repo.friend(l.a)!!, repo.friend(l.b)!!).shuffled()
         var t = World.data.lore.pick().replace("{a}", a.name).replace("{b}", b.name)
@@ -133,7 +136,7 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
             val o = gemini.askJson("Two fictional adult friends: ${a.name} (${a.role.who}) and ${b.name} (${b.role.who}). Invent one small believable thing that happened between them today: a shared game, a petty argument, a favour, a funny mix-up. Harmless, specific, under 110 characters, past tense, use both names, no em dash. Return {\"t\": \"...\"}.", 512, Gemini.LITE)
             o.at("t").str().take(180).let { if (it.isNotEmpty()) t = it }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { /* the built-in one is fine */ }
-        repo.addLore(Lore(ts = now, a = a.id, b = b.id, text = t))
+        return Lore(ts = now, a = a.id, b = b.id, text = t).also { repo.addLore(it) }
     }
 
     // ---------- requests ----------
@@ -200,15 +203,42 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
     }
 
     /** Very rarely, a friend puts you in a chat with one or two people you both know. */
-    suspend fun inviteToGroup(): Group? {
-        val host = repo.friends.filter { it.tier >= 1 && !it.blocked && repo.mutuals(it).any { m -> !m.blocked } }.randomOrNull() ?: return null
+    suspend fun inviteToGroup(force: Boolean = false): Group? {
+        val host = repo.friends.filter { (force || it.tier >= 1) && !it.blocked && repo.mutuals(it).any { m -> !m.blocked } }.randomOrNull() ?: return null
         val ids = listOf(host.id) + repo.mutuals(host).filter { !it.blocked }.shuffled().take(1 + Random.nextInt(2)).map { it.id }
-        if (repo.groups.value.values.any { it.members.toSet() == ids.toSet() }) return null
+        if (!force && repo.groups.value.values.any { it.members.toSet() == ids.toSet() }) return null
         val name = listOf("the group", "gc (real)", "no plans club", "3am council", "soup enjoyers", "do not add ${World.data.names.pick()}", "idk what to call this", "table for ${ids.size + 1}").pick()
         val g = newGroup(name, ids, host.id)
         repo.editGroup(g.id) { it.copy(unread = 1, nextPingAt = now() + between(20_000, 90_000)) }
         signals.alert(g.id, host, name, "${host.name} added you to a group", repo.me.status == "dnd" && repo.settings.dndQuiet)
         return g
+    }
+
+    // ---------- Developer Mode ----------
+    /** Two friends who know each other, so that something can happen between them. */
+    private suspend fun acquaint(): Boolean {
+        val l = repo.friends.filter { !it.blocked }.shuffled()
+        if (l.size < 2) return false
+        if (repo.links.value.none { repo.friend(it.a)?.blocked == false && repo.friend(it.b)?.blocked == false }) repo.link(l.take(2).map { it.id })
+        return true
+    }
+    suspend fun forceRequest(): Person { val p = stranger().copy(requestAt = now()); repo.addPerson(p); settleRequests(); return p }
+    /** Accepts the oldest request you sent. Returns who it was. */
+    suspend fun forceAccept(): Person? {
+        val p = repo.outgoing.minByOrNull { it.requestAt } ?: return null
+        repo.editPerson(p.id) { it.copy(verdict = "accept", requestDue = now()) }
+        settleRequests()
+        return p
+    }
+    suspend fun forceGroup(): Group? = if (acquaint()) inviteToGroup(true) else null
+    suspend fun forceDrama(): Lore? { if (!acquaint()) return null; val l = rollLore(true) ?: return null; engine.force(l.a, Force.GOSSIP, l); return l }
+
+    /** With the boost on, several friends get something to say within minutes of the app closing. It is saved, so it works even if Android ends the app. */
+    suspend fun boost() {
+        val b = Dev.boost
+        if (b <= 1) return
+        val now = now()
+        repo.friends.filter { !it.blocked }.shuffled().take(b).forEachIndexed { i, f -> repo.editPerson(f.id) { it.copy(nextPingAt = minOf(it.nextPingAt, now + (i + 1) * MINUTE + between(0, 2 * MINUTE)), pings = 0) } }
     }
 
     // ---------- gifts, blocking, leaving ----------

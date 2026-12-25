@@ -43,4 +43,14 @@ class NetTest {
         say(401, "{}"); fails("klipy") { k.load("gifs", "", 1) }; keys = ApiKeys(); fails("nokey") { k.load("gifs", "", 1) }
     }
     @Test fun `each photo key is checked on its own`() = runBlocking { val p = Photos(Http(), hosts) { keys }; say(200, """{"photos":[]}"""); p.check("pexels"); assertEquals("p", server.takeRequest().headers["Authorization"]); say(200, """{"results":[]}"""); p.check("unsplash"); assertEquals("Client-ID u", server.takeRequest().headers["Authorization"]); say(401, "{}"); fails("photo") { p.check("unsplash") } }
+    @Test fun `a model that takes too long hands over to flash lite, and is skipped for a while`() = runBlocking {
+        val g = Gemini(Http(), hosts, { keys }, { settings }).apply { patience = 400 }
+        server.enqueue(MockResponse.Builder().code(200).body(ok("late")).headersDelay(3, java.util.concurrent.TimeUnit.SECONDS).build()); say(200, ok("quick")); say(200, ok("again"))
+        assertEquals("quick", g.ask(contents = listOf(Turn("user", "hi")))); assertEquals("again", g.ask(contents = listOf(Turn("user", "hi"))))
+        server.takeRequest(); assertTrue(server.takeRequest().url.encodedPath.contains(Gemini.LITE)); assertTrue(server.takeRequest().url.encodedPath.contains(Gemini.LITE))
+    }
+    @Test fun `thinking that leaks into the text is cut out`() {
+        assertEquals("nah im good", withoutThoughts("<think>they want pizza, i should decline</think>nah im good")); assertEquals("yo", withoutThoughts("yo")); assertEquals("", withoutThoughts("<thinking>and then it was cut o"))
+    }
+    @Test fun `a model that only thought says so`() { settings = settings.copy(fallback = false); say(200, """{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"thought":true,"text":"hmm"}]}}]}"""); fails("thoughts") { gemini.ask(contents = listOf(Turn("user", "a"))) } }
 }

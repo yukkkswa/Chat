@@ -9,7 +9,9 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.nookdm.chat.audio.SoundPlayer
 import app.nookdm.chat.backup.BackupStore
 import app.nookdm.chat.backup.WebImport
+import app.nookdm.chat.data.AuthRepository
 import app.nookdm.chat.data.Backup
+import app.nookdm.chat.data.LocalAuthRepository
 import app.nookdm.chat.data.MediaFiles
 import app.nookdm.chat.data.NookDatabase
 import app.nookdm.chat.data.Person
@@ -93,13 +95,15 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
     val repo = Repo(db, PrefsStore(app, scope, prefsFile), scope)
     val http = Http()
     val gemini = Gemini(http, hosts, { repo.keys.value }, { repo.settings })
-    val klipy = Klipy(http, hosts, { repo.keys.value }, { repo.prefs.value.installId })
+    val klipy = Klipy(http, hosts, { repo.keys.value }, { repo.device.value.installId })
     val photos = Photos(http, hosts) { repo.keys.value }
     val sounds = SoundPlayer(app)
     val notifier = Notifier(app)
     val engine = ChatEngine(repo, gemini, files, this, life)
     val social = Social(repo, gemini, photos, engine, this)
     val backup = BackupStore(app, repo, files, scope)
+    /** Swap this for a server backed one and the screens stay as they are. */
+    val auth: AuthRepository = LocalAuthRepository(repo, scope) { engine.stopAll(); notifier.clearAll(); onScreen = null; openChat = null }
     val welcome = MutableStateFlow<Welcome>(Welcome.Checking)
     val banners = MutableSharedFlow<Banner>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -133,7 +137,7 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
         foreground = false
         openChat = null
         ticker?.cancel()
-        scope.launch { backup.write(); scheduleNext() }
+        scope.launch { withContext(life.coroutineContext.minusKey(Job)) { social.boost() }; backup.write(); scheduleNext() }
     }
 
     fun show(chatId: String?) {
@@ -148,9 +152,7 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
     // ---------- the first launch ----------
     private suspend fun bringBack() {
         repo.awaitReady()
-        val p = repo.prefs.value
-        val empty = repo.people.value.isEmpty() && repo.groups.value.isEmpty()
-        if (p.restoreChecked || !empty) { done(); return }
+        if (repo.device.value.restoreChecked || repo.session.value != null || repo.unclaimed()) { done(); return }
         val old = WebImport(app, files).takeIf { it.possible }
         val web = old?.let { runCatching { it.read() }.getOrNull() }
         if (web != null) { backup.restore(web); old.forgetKeys(); done(); return }
@@ -159,26 +161,29 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
 
     private suspend fun done() {
         backup.open = true
-        if (!repo.prefs.value.restoreChecked) repo.editPrefs { it.copy(restoreChecked = true) }
+        if (!repo.device.value.restoreChecked) repo.editDevice { it.copy(restoreChecked = true) }
         welcome.value = Welcome.Done
         if (foreground) scope.launch { work(false) }
         backup.tidy()
     }
 
-    suspend fun restore(b: Backup) { backup.restore(b); done() }
+    suspend fun restore(b: Backup) { engine.stopAll(); backup.restore(b); done() }
     suspend fun startFresh() = done()
 
     suspend fun eraseAll() {
-        for (c in repo.chats()) engine.stop(c.id)
+        engine.stopAll()
         repo.eraseAll(); files.clear(); notifier.clearAll()
     }
 
     // ---------- the world, open or closed ----------
+    /** Only the friends of whoever is logged in are awake. The others catch up when their account is back. */
     private suspend fun work(wait: Boolean) = turn.withLock {
+        if (repo.session.value == null) return@withLock
         withContext(life.coroutineContext.minusKey(Job)) {
             social.settleRequests()
             social.dailyRoll()
             social.settleRequests()
+            social.rotate()
             engine.sweep(wait)
             social.rollLore()
         }
@@ -187,13 +192,16 @@ class Graph(private val app: Application, hosts: Hosts = Hosts(), db: NookDataba
     /** Called by WorkManager. */
     suspend fun live() {
         repo.awaitReady()
-        if (!repo.prefs.value.restoreChecked) return
+        if (!repo.device.value.restoreChecked || repo.session.value == null) return
         backup.open = true
         work(true)
         if (!foreground) backup.write()
     }
 
-    fun scheduleNext(after: Boolean = false) = Background.wakeAt(app, social.nextDue(System.currentTimeMillis()), after)
+    fun scheduleNext(after: Boolean = false) = Background.wakeAt(app, if (repo.session.value == null) null else social.nextDue(System.currentTimeMillis()), after)
+
+    /** Developer Mode: runs the background worker now instead of on its own schedule. */
+    fun runWorker() = Background.now(app)
 
     // ---------- signals from the engine ----------
     override fun sound(kind: String) {

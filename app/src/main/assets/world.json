@@ -38,7 +38,11 @@
     "cleo",
     "marc"
    ],
-   "note": "Canadian English spelling (colour). Mild 'eh' almost never, usually as a joke."
+   "note": "Canadian English spelling (colour). Mild 'eh' almost never, usually as a joke.",
+   "native": [
+    "Océane",
+    "Félix"
+   ]
   },
   {
    "name": "England",
@@ -89,7 +93,12 @@
     "ciara",
     "fionn"
    ],
-   "note": "Irish. Occasional 'grand', 'gas' or 'your man'."
+   "note": "Irish. Occasional 'grand', 'gas' or 'your man'.",
+   "native": [
+    "Aoife",
+    "Ciarán",
+    "Sadhbh"
+   ]
   },
   {
    "name": "Australia",
@@ -138,7 +147,14 @@
     "clara",
     "thiago"
    ],
-   "note": "Laughs as 'kkkk'. Sometimes 'mano' or 'tipo'. Good English with a dropped word here and there."
+   "note": "Laughs as 'kkkk'. Sometimes 'mano' or 'tipo'. Good English with a dropped word here and there.",
+   "native": [
+    "Luíza",
+    "João",
+    "Bia",
+    "Antônio",
+    "Thaís"
+   ]
   },
   {
    "name": "Mexico",
@@ -154,7 +170,13 @@
     "regina",
     "emilio"
    ],
-   "note": "Laughs as 'jaja'. Rare 'wey', 'neta' or 'no manches'. Comfortable English."
+   "note": "Laughs as 'jaja'. Rare 'wey', 'neta' or 'no manches'. Comfortable English.",
+   "native": [
+    "Sofía",
+    "José Luis",
+    "Ximena",
+    "Ángel"
+   ]
   },
   {
    "name": "Argentina",
@@ -170,7 +192,13 @@
     "tomi",
     "cata"
    ],
-   "note": "Laughs as 'jaja'. Occasional 'che' or 'boludo' with people they know well."
+   "note": "Laughs as 'jaja'. Occasional 'che' or 'boludo' with people they know well.",
+   "native": [
+    "Tomás",
+    "Juanchi",
+    "Valen",
+    "Agus"
+   ]
   },
   {
    "name": "Germany",
@@ -186,7 +214,13 @@
     "emil",
     "greta"
    ],
-   "note": "Direct. Rare 'alter', 'digga' or 'na ja'. Sometimes literal phrasing in English."
+   "note": "Direct. Rare 'alter', 'digga' or 'na ja'. Sometimes literal phrasing in English.",
+   "native": [
+    "Jörg",
+    "Lena",
+    "Mäx",
+    "Zoë"
+   ]
   },
   {
    "name": "France",
@@ -202,7 +236,13 @@
     "ines",
     "theo"
    ],
-   "note": "Occasional 'mdr', 'bref' or 'jsp'. English is fine, sometimes a French word order."
+   "note": "Occasional 'mdr', 'bref' or 'jsp'. English is fine, sometimes a French word order.",
+   "native": [
+    "Inès",
+    "Chloé",
+    "Théo",
+    "Maëlys"
+   ]
   },
   {
    "name": "Spain",
@@ -218,7 +258,13 @@
     "leire",
     "marc"
    ],
-   "note": "Laughs as 'jajaj'. Rare 'tio', 'vale' or 'madre mia'. Eats dinner late."
+   "note": "Laughs as 'jajaj'. Rare 'tio', 'vale' or 'madre mia'. Eats dinner late.",
+   "native": [
+    "Nuria",
+    "Iñaki",
+    "Álvaro",
+    "Marta"
+   ]
   },
   {
    "name": "Italy",
@@ -234,7 +280,13 @@
     "bea",
     "elia"
    ],
-   "note": "Rare 'boh', 'dai' or 'mamma mia' said ironically. Opinionated about food."
+   "note": "Rare 'boh', 'dai' or 'mamma mia' said ironically. Opinionated about food.",
+   "native": [
+    "Niccolò",
+    "Giulia",
+    "Ele",
+    "Teo"
+   ]
   },
   {
    "name": "Poland",
@@ -250,7 +302,14 @@
     "hania",
     "igor"
    ],
-   "note": "Laughs as 'xd' or 'haha'. Rare 'kurde' or 'no'. Dry, skips articles sometimes."
+   "note": "Laughs as 'xd' or 'haha'. Rare 'kurde' or 'no'. Dry, skips articles sometimes.",
+   "native": [
+    "Zośka",
+    "Łukasz",
+    "Ola",
+    "Kuba",
+    "Gośka"
+   ]
   },
   {
    "name": "Sweden",
@@ -266,7 +325,13 @@
     "tuva",
     "olle"
    ],
-   "note": "Understated. Rare 'asså' or 'orka'. Excellent English."
+   "note": "Understated. Rare 'asså' or 'orka'. Excellent English.",
+   "native": [
+    "Åsa",
+    "Björn",
+    "Olle",
+    "Märta"
+   ]
   },
   {
    "name": "Finland",
@@ -281,7 +346,13 @@
     "otso",
     "helmi"
    ],
-   "note": "Few words, very dry. Rare 'no niin' or 'joo'."
+   "note": "Few words, very dry. Rare 'no niin' or 'joo'.",
+   "native": [
+    "Väinö",
+    "Eetu",
+    "Hämy",
+    "Aino"
+   ]
   },
   {
    "name": "the Netherlands",
@@ -297,7 +368,13 @@
     "lotte",
     "bram"
    ],
-   "note": "Blunt and friendly. Rare 'gezellig', 'lekker' or 'ja man'."
+   "note": "Blunt and friendly. Rare 'gezellig', 'lekker' or 'ja man'.",
+   "native": [
+    "Noor",
+    "Daan",
+    "Loïs",
+    "Sjoerd"
+   ]
   },
   {
    "name": "Turkey",
@@ -313,7 +390,13 @@
     "ela",
     "deniz"
    ],
-   "note": "Laughs with random keys (asdfgh). Rare 'ya' or 'abi'. Warm."
+   "note": "Laughs with random keys (asdfgh). Rare 'ya' or 'abi'. Warm.",
+   "native": [
+    "Çağla",
+    "Işıl",
+    "Emir",
+    "Gökçe"
+   ]
   },
   {
    "name": "Romania",
@@ -328,7 +411,13 @@
     "vlad",
     "ilinca"
    ],
-   "note": "Rare 'frate' or 'na'. Fast texter, casual English."
+   "note": "Rare 'frate' or 'na'. Fast texter, casual English.",
+   "native": [
+    "Ștefan",
+    "Ioana",
+    "Răzvan",
+    "Ilinca"
+   ]
   },
   {
    "name": "India",
@@ -344,7 +433,13 @@
     "kabir",
     "tara"
    ],
-   "note": "Indian English. Occasional 'yaar', 'arre' or 'only' for emphasis."
+   "note": "Indian English. Occasional 'yaar', 'arre' or 'only' for emphasis.",
+   "native": [
+    "आन्या",
+    "रोहन",
+    "दिया",
+    "तारा"
+   ]
   },
   {
    "name": "the Philippines",
@@ -360,7 +455,13 @@
     "ella",
     "gab"
    ],
-   "note": "Laughs as 'hahaha'. Occasional 'huy', 'grabe' or 'sana all'. Fluent English."
+   "note": "Laughs as 'hahaha'. Occasional 'huy', 'grabe' or 'sana all'. Fluent English.",
+   "native": [
+    "Migs",
+    "Kaye",
+    "Jhun",
+    "Ate Bea"
+   ]
   },
   {
    "name": "Indonesia",
@@ -375,7 +476,13 @@
     "bagas",
     "sekar"
    ],
-   "note": "Laughs as 'wkwk'. Occasional 'wkwkwk' or 'anjir' with close friends."
+   "note": "Laughs as 'wkwk'. Occasional 'wkwkwk' or 'anjir' with close friends.",
+   "native": [
+    "Putri",
+    "Mas Raka",
+    "Dewi",
+    "Bagas"
+   ]
   },
   {
    "name": "Japan",
@@ -391,7 +498,14 @@
     "mei",
     "kaito"
    ],
-   "note": "Careful short English, sometimes 'www' for laughing. Slightly formal until comfortable."
+   "note": "Careful short English, sometimes 'www' for laughing. Slightly formal until comfortable.",
+   "native": [
+    "ゆな",
+    "はる",
+    "空",
+    "蓮",
+    "めい"
+   ]
   },
   {
    "name": "South Korea",
@@ -406,7 +520,14 @@
     "joon",
     "yuri"
    ],
-   "note": "Laughs as 'kk' or 'ㅋㅋ'. Short messages. Slightly polite at first."
+   "note": "Laughs as 'kk' or 'ㅋㅋ'. Short messages. Slightly polite at first.",
+   "native": [
+    "지우",
+    "민서",
+    "하나",
+    "준",
+    "유리"
+   ]
   },
   {
    "name": "South Africa",
@@ -421,7 +542,13 @@
     "kyle",
     "anele"
    ],
-   "note": "Occasional 'shame', 'just now' (meaning later) or 'eish'. Mentions power cuts."
+   "note": "Occasional 'shame', 'just now' (meaning later) or 'eish'. Mentions power cuts.",
+   "native": [
+    "Lerato",
+    "Ruan",
+    "Zoë",
+    "Anele"
+   ]
   },
   {
    "name": "Nigeria",
@@ -436,7 +563,13 @@
     "dami",
     "simi"
    ],
-   "note": "Occasional 'abeg', 'omo' or 'wahala'. Quick and funny."
+   "note": "Occasional 'abeg', 'omo' or 'wahala'. Quick and funny.",
+   "native": [
+    "Tolú",
+    "Ayọ̀",
+    "Kẹ́mi",
+    "Dami"
+   ]
   }
  ],
  "jobs": {
@@ -1108,5 +1241,496 @@
    "off": "",
    "seen": "all"
   }
- ]
+ ],
+ "jokeNames": [
+  "soup",
+  "no",
+  "me",
+  "tired",
+  "him",
+  "bread",
+  "hello",
+  "literally who",
+  "ok",
+  "someone",
+  "mom",
+  "anyway",
+  "ask later",
+  "temu version",
+  "the other one",
+  "left shoe",
+  "unavailable",
+  "yes that one"
+ ],
+ "nameEmoji": {
+  "soft": [
+   "🎀",
+   "🐰",
+   "🌷",
+   "🍓"
+  ],
+  "flirt": [
+   "💋",
+   "🍒",
+   "✨",
+   "🖤"
+  ],
+  "chill": [
+   "🌿",
+   "🥤",
+   "😶",
+   "🧦"
+  ],
+  "game": [
+   "🎮",
+   "👾",
+   "🐸",
+   "⭐"
+  ],
+  "art": [
+   "🎧",
+   "🎞️",
+   "🖤",
+   "🌙"
+  ],
+  "night": [
+   "🌙",
+   "🦇",
+   "☁️",
+   "💤"
+  ],
+  "brain": [
+   "🍄",
+   "🪐",
+   "🐌",
+   "♟️"
+  ],
+  "life": [
+   "🌻",
+   "☕",
+   "🐈",
+   "🍞"
+  ],
+  "funny": [
+   "🤡",
+   "🐸",
+   "🦆",
+   "🥫"
+  ]
+ },
+ "statuses": {
+  "tired": [
+   "zzz",
+   "so tired",
+   "need sleep",
+   "running on 3 hours",
+   "nap soon",
+   "eyes closing",
+   "no thoughts",
+   "coffee pls"
+  ],
+  "low": [
+   ".",
+   "meh",
+   "dont ask",
+   "quiet today",
+   "leave me be",
+   "eh",
+   "whatever",
+   "it's one of those days"
+  ],
+  "good": [
+   "good day",
+   "weirdly happy",
+   "sun is out",
+   "life is fine actually",
+   "!!!",
+   "feeling ok for once"
+  ],
+  "bored": [
+   "bored",
+   "so bored",
+   "someone entertain me",
+   "nothing to do",
+   "staring at the wall",
+   "hmm"
+  ],
+  "busy": [
+   "studying...",
+   "working :/",
+   "busy busy",
+   "send help",
+   "almost done",
+   "back later"
+  ],
+  "night": [
+   "cant sleep",
+   "up too late",
+   "one more episode",
+   "why am i awake",
+   "night brain"
+  ],
+  "morning": [
+   "just woke up",
+   "coffee first",
+   "5 more minutes",
+   "too early"
+  ],
+  "lyrics": [
+   "left the porch light on for no one",
+   "we were loud in the summer",
+   "call me when it stops raining",
+   "i keep your jacket in the hall",
+   "all my friends are traffic lights",
+   "so i drove around the block again",
+   "you were a song i hummed wrong",
+   "half a moon and half a plan",
+   "borrowed time and paper cups",
+   "i waved and it was someone else"
+  ]
+ },
+ "shares": {
+  "soft": [
+   {
+    "kind": "TikTok",
+    "title": "pov you organize one drawer and your whole life is fixed",
+    "by": "lina.tidies",
+    "w": 41
+   },
+   {
+    "kind": "YouTube",
+    "title": "opening 12 blind boxes until i get the frog",
+    "by": "Pebble Parcel",
+    "w": 754
+   },
+   {
+    "kind": "Pinterest",
+    "title": "tiny desk ideas (pink ones)",
+    "by": "moss & mochi",
+    "w": 0
+   },
+   {
+    "kind": "TikTok",
+    "title": "crochet bee but he is upside down",
+    "by": "hooked.by.nell",
+    "w": 33
+   },
+   {
+    "kind": "YouTube",
+    "title": "cozy rainy window, 3 hours, no talking",
+    "by": "Quiet Kettle",
+    "w": 10800
+   },
+   {
+    "kind": "Reddit",
+    "title": "my cat has decided the strawberry milk is hers",
+    "by": "r/mildlyannoyedcats",
+    "w": 0
+   }
+  ],
+  "flirt": [
+   {
+    "kind": "TikTok",
+    "title": "outfit check but im already late",
+    "by": "rosa.runs.late",
+    "w": 22
+   },
+   {
+    "kind": "YouTube",
+    "title": "getting ready for a date that got cancelled",
+    "by": "Vee Talks",
+    "w": 612
+   },
+   {
+    "kind": "SoundCloud",
+    "title": "velvet room (late edit)",
+    "by": "low lamp",
+    "w": 214
+   },
+   {
+    "kind": "TikTok",
+    "title": "telling my friends i wont text first. day 1",
+    "by": "callmebackkk",
+    "w": 28
+   },
+   {
+    "kind": "Reddit",
+    "title": "he said \"we should hang out\" 3 weeks ago",
+    "by": "r/textingdisasters",
+    "w": 0
+   },
+   {
+    "kind": "YouTube",
+    "title": "ranking every red lipstick i own",
+    "by": "Cherry Desk",
+    "w": 883
+   }
+  ],
+  "chill": [
+   {
+    "kind": "YouTube",
+    "title": "fixing a $40 bike with parts from the bin",
+    "by": "Garage Hours",
+    "w": 1240
+   },
+   {
+    "kind": "TikTok",
+    "title": "dad reviews gas station sandwiches",
+    "by": "sandwichdad",
+    "w": 52
+   },
+   {
+    "kind": "YouTube",
+    "title": "man walks across town, says nothing",
+    "by": "Slow Miles",
+    "w": 2710
+   },
+   {
+    "kind": "SoundCloud",
+    "title": "parking lot tape side b",
+    "by": "curbside",
+    "w": 187
+   },
+   {
+    "kind": "Reddit",
+    "title": "found this chair on the side of the road",
+    "by": "r/curbfinds",
+    "w": 0
+   },
+   {
+    "kind": "TikTok",
+    "title": "skating in the rain was a bad idea",
+    "by": "wetgriptape",
+    "w": 19
+   }
+  ],
+  "game": [
+   {
+    "kind": "YouTube",
+    "title": "I beat the final boss with a dance mat",
+    "by": "Input Lag",
+    "w": 1093
+   },
+   {
+    "kind": "TikTok",
+    "title": "teammate said trust me",
+    "by": "ok.respawn",
+    "w": 17
+   },
+   {
+    "kind": "YouTube",
+    "title": "why this one level broke everyone",
+    "by": "Layout Notes",
+    "w": 1422
+   },
+   {
+    "kind": "Reddit",
+    "title": "500 hours in and i just found out you can crouch",
+    "by": "r/patientplayers2",
+    "w": 0
+   },
+   {
+    "kind": "YouTube",
+    "title": "speedrun but the floor is slippery",
+    "by": "Jank Lab",
+    "w": 834
+   },
+   {
+    "kind": "TikTok",
+    "title": "when the click pattern finally clicks",
+    "by": "wavetick",
+    "w": 24
+   }
+  ],
+  "art": [
+   {
+    "kind": "SoundCloud",
+    "title": "demo 4 (dont share)",
+    "by": "paper hiss",
+    "w": 163
+   },
+   {
+    "kind": "YouTube",
+    "title": "recording drums in a stairwell",
+    "by": "Room Tone Club",
+    "w": 727
+   },
+   {
+    "kind": "TikTok",
+    "title": "i painted over it. again",
+    "by": "gessoagain",
+    "w": 36
+   },
+   {
+    "kind": "YouTube",
+    "title": "a film shot on one expired roll",
+    "by": "Half Frame",
+    "w": 402
+   },
+   {
+    "kind": "Pinterest",
+    "title": "zine covers with too much tape",
+    "by": "staple & grain",
+    "w": 0
+   },
+   {
+    "kind": "SoundCloud",
+    "title": "tape loop for doing the dishes",
+    "by": "soft reel",
+    "w": 341
+   }
+  ],
+  "night": [
+   {
+    "kind": "YouTube",
+    "title": "driving through a small town at 3am, no music",
+    "by": "Night Lanes",
+    "w": 3605
+   },
+   {
+    "kind": "TikTok",
+    "title": "the sound my building makes at night",
+    "by": "4thfloor",
+    "w": 44
+   },
+   {
+    "kind": "YouTube",
+    "title": "what do deep sea fish think about",
+    "by": "Drift Hour",
+    "w": 1188
+   },
+   {
+    "kind": "SoundCloud",
+    "title": "hum for people who are still up",
+    "by": "lull unit",
+    "w": 254
+   },
+   {
+    "kind": "Reddit",
+    "title": "does anyone else hear the fridge",
+    "by": "r/stillawake",
+    "w": 0
+   },
+   {
+    "kind": "YouTube",
+    "title": "moon rising over a car park, real time",
+    "by": "Orbit Slowly",
+    "w": 2040
+   }
+  ],
+  "brain": [
+   {
+    "kind": "YouTube",
+    "title": "The strangest lake you have never heard of",
+    "by": "Margin Notes",
+    "w": 1326
+   },
+   {
+    "kind": "Reddit",
+    "title": "my moss is growing in a perfect circle",
+    "by": "r/mosshelp",
+    "w": 0
+   },
+   {
+    "kind": "YouTube",
+    "title": "one chess endgame, explained badly",
+    "by": "Bishop Pair",
+    "w": 945
+   },
+   {
+    "kind": "YouTube",
+    "title": "how old roads ended up under the sea",
+    "by": "Lost Atlas",
+    "w": 1677
+   },
+   {
+    "kind": "TikTok",
+    "title": "mushroom time lapse with a sad ending",
+    "by": "sporewatch",
+    "w": 39
+   },
+   {
+    "kind": "Reddit",
+    "title": "i mapped every bollard in my street",
+    "by": "r/oddlyspecificmaps",
+    "w": 0
+   }
+  ],
+  "life": [
+   {
+    "kind": "TikTok",
+    "title": "one pot dinner that uses one pot (lie)",
+    "by": "kitchenbabs",
+    "w": 58
+   },
+   {
+    "kind": "YouTube",
+    "title": "i cleaned the oven so you dont have to",
+    "by": "Small Flat Life",
+    "w": 698
+   },
+   {
+    "kind": "Reddit",
+    "title": "neighbour returned my container with cookies in it",
+    "by": "r/goodneighbours",
+    "w": 0
+   },
+   {
+    "kind": "TikTok",
+    "title": "plants i have failed this year",
+    "by": "fernfuneral",
+    "w": 47
+   },
+   {
+    "kind": "YouTube",
+    "title": "packing lunch for five days, badly",
+    "by": "Leftover Club",
+    "w": 821
+   },
+   {
+    "kind": "Pinterest",
+    "title": "laundry room ideas for people with no laundry room",
+    "by": "basil & thimble",
+    "w": 0
+   }
+  ],
+  "funny": [
+   {
+    "kind": "TikTok",
+    "title": "pigeon enters bank, waits in line",
+    "by": "birdnewsdaily",
+    "w": 21
+   },
+   {
+    "kind": "YouTube",
+    "title": "i asked 40 people to draw a horse",
+    "by": "Bad Survey",
+    "w": 914
+   },
+   {
+    "kind": "TikTok",
+    "title": "goose vs automatic door (part 6)",
+    "by": "doorgoose",
+    "w": 31
+   },
+   {
+    "kind": "Reddit",
+    "title": "my landlord fixed it with a spoon",
+    "by": "r/landlordspecials",
+    "w": 0
+   },
+   {
+    "kind": "YouTube",
+    "title": "the worst lasagna in the city",
+    "by": "Gravy Patrol",
+    "w": 1131
+   },
+   {
+    "kind": "TikTok",
+    "title": "he thought he was on mute",
+    "by": "officecrumbs",
+    "w": 26
+   }
+  ]
+ }
 }

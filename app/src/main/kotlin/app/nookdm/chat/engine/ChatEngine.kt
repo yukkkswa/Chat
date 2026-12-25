@@ -6,6 +6,7 @@ import app.nookdm.chat.data.Group
 import app.nookdm.chat.data.HOUR
 import app.nookdm.chat.data.ME
 import app.nookdm.chat.data.MINUTE
+import app.nookdm.chat.data.Lore
 import app.nookdm.chat.data.Media
 import app.nookdm.chat.data.MediaFiles
 import app.nookdm.chat.data.Memory
@@ -33,6 +34,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,12 +43,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 
 const val MAX_MEMORIES = 14
+private const val VOICE_NOTE = "Send this reply as a voice note. Write only [VOICE: what you say], one to three casual spoken sentences with natural filler words."
+private const val SONG_LINE = "You're sending them the song you have on. Write at most one very short line to go with it."
 
-/** What a chat is doing right now. [typing] is the person whose dots are showing. */
-data class Live(val typing: String = "", val error: ApiError? = null)
+/** What a chat is doing right now. [typing] is everyone whose dots are showing, in the order they started. */
+data class Live(val typing: List<String> = emptyList(), val error: ApiError? = null)
 
 /** What the engine needs from the app around it. */
 interface Signals {
@@ -61,7 +66,7 @@ interface Signals {
 fun previewOf(m: Message): String = when {
     m.deleted -> "Message deleted"
     m.text.isNotEmpty() -> m.text
-    else -> when (m.media?.type) { Media.GIF -> "GIF"; Media.STICKER -> "Sticker"; Media.IMAGE -> "Photo"; Media.VOICE -> "Voice message"; Media.GIFT -> "Sent a gift"; Media.MUSIC -> "Shared a song"; else -> "" }
+    else -> when (m.media?.type) { Media.GIF -> "GIF"; Media.STICKER -> "Sticker"; Media.IMAGE -> "Photo"; Media.VOICE -> "Voice message"; Media.GIFT -> "Sent a gift"; Media.MUSIC -> "Shared a song"; Media.LINK -> m.media.title; else -> "" }
 }
 
 /**
@@ -83,11 +88,12 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
 
     private fun now() = System.currentTimeMillis()
     private fun setLive(id: String, l: Live) = _live.update { if (l == Live()) it - id else it + (id to l) }
-    private fun typing(id: String, who: String) = _live.update { it + (id to Live(who, null)) }
+    private fun typing(id: String, who: String) = _live.update { m -> val l = m[id] ?: Live(); if (who in l.typing) m else m + (id to Live(l.typing + who)) }
+    private fun stopped(id: String, who: String) { _live.value[id]?.let { l -> if (who in l.typing) setLive(id, l.copy(typing = l.typing - who)) } }
     private fun quiet(id: String) = setLive(id, Live())
 
     /** With the app closed nobody watches the dots, so nothing waits for them. */
-    private suspend fun pause(ms: Double) = delay(((if (signals.foreground) ms else min(ms, 250.0)) * pace).toLong())
+    private suspend fun pause(ms: Double) = delay(((if (signals.foreground) ms else min(ms, 250.0)) * pace * Dev.pace).toLong())
     private suspend fun recent(id: String, n: Int = 40) = repo.db.messages().recent(id, n).asReversed()
 
     /** Your messages since anyone last answered. */
@@ -99,7 +105,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     fun send(chatId: String, text: String = "", media: Media? = null, reply: Reply? = null): Job = scope.launch {
         val chat = repo.chat(chatId) ?: return@launch
         val now = now()
-        repo.addMessage(Message(newId(), chatId, ME, text, now, media, reply))
+        repo.addMessage(Message(newId(), chatId, ME, text, now, media, reply, arrives = arrival(chat, now)))
         signals.sound("send")
         setLive(chatId, _live.value[chatId]?.copy(error = null) ?: Live())
         slot(chatId).errorAt = 0
@@ -117,6 +123,20 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             if (!urgent) { wakeCheck(chatId); repo.editPerson(chatId) { if (it.readHold && it.holdUntil > now && chance(.3)) it.copy(holdUntil = min(it.holdUntil, now + between(MINUTE, 6 * MINUTE))) else it } }
         }
         schedule(chatId)
+    }
+
+    /** When a message gets to their phone. A phone that is off, in a dead spot or on airplane mode at night gets it later. */
+    fun arrival(c: Chat, now: Long): Long {
+        if (pace == 0.0 || Dev.pace == 0.0) return now
+        val p = c as? Person ?: return now + between(400, 1800)
+        return when {
+            now < p.afkUntil && (p.afkWhy == "battery" || p.afkWhy == "wifi") -> p.afkUntil + between(2000, 9000)
+            Life.sleep(p, now) == Sleep.ASLEEP -> if (hash("${p.id}air${now / DAY}") < .25) Life.wakeTime(p, now) + between(10_000, 90_000) else now + between(1500, 9000)
+            now < p.onlineUntil -> now + between(350, 1500)
+            Life.busy(p, now).isNotEmpty() && chance(.2) -> now + between(30_000, 4 * MINUTE)
+            Life.presence(p, now).status == "offline" && chance(.3) -> now + between(15_000, 2 * MINUTE)
+            else -> now + between(600, 3500)
+        }
     }
 
     /** Enough messages in a row can wake someone up, and they won't love it. */
@@ -149,7 +169,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         val b = max(s.pingMax * MINUTE.toDouble(), a + MINUTE)
         var t = from
         for (i in 0 until 12) {
-            t = from + (between(a, b) * slow).toLong()
+            t = from + (between(a, b) * slow / Dev.boost).toLong()
             if (if (c is Person) Life.sleep(c, t) != Sleep.ASLEEP else repo.members(c as Group).any { Life.sleep(it, t) == Sleep.AWAKE }) break
         }
         return if (c is Person) (repo.db.vault().plans(c.id).map { it.at }.filter { it > from } + t).min() else t
@@ -174,10 +194,18 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             return if (m.isEmpty() || m.any { Life.sleep(it, now) != Sleep.ASLEEP }) 0 else m.minOf { Life.wakeTime(it, now) } + between(3 * MINUTE, 20 * MINUTE)
         }
         val p = c as Person
-        if (now < p.afkUntil) return p.afkUntil
-        if (Life.sleep(p, now) == Sleep.ASLEEP) return max(p.gnUntil, Life.wakeTime(p, now)) + between(2 * MINUTE, 25 * MINUTE)
+        // Nobody answers what hasn't reached them.
+        val here = lastMine(log).maxOfOrNull { it.arrives } ?: 0
+        if (!Dev.awake && now < p.afkUntil) return max(p.afkUntil, here)
+        if (Life.sleep(p, now) == Sleep.ASLEEP) {
+            // They dozed off in the middle of it.
+            if (p.back.isEmpty() && log.any { it.sender == p.id && now - it.ts < 90 * MINUTE }) repo.editPerson(p.id) { it.copy(back = "You fell asleep in the middle of this chat and only see it now. ${if (chance(.55)) "Say so in two or three words, like: mb fell asleep" else "Don't mention it, just answer."}") }
+            return max(max(p.gnUntil, Life.wakeTime(p, now)), here) + between(2 * MINUTE, 25 * MINUTE)
+        }
+        if (here > now + 12_000) return here + between(3000, 40_000)
         val live = now < p.onlineUntil
         val busy = Life.busy(p, now).isNotEmpty()
+        if (Dev.noLeftOnRead) return 0
         if (busy && !live && chance(.14)) return now + between(3 * MINUTE, 9 * MINUTE)
         // Seen, and then nothing for a while. Rare mid-conversation, likelier when tired, low, busy or closed off.
         if (log.count { it.sender == p.id } > 3 && !serious(log) && lastMine(log).none { it.media?.type == Media.GIFT }) {
@@ -186,12 +214,23 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             if (chance(chance)) {
                 val m = between(10.0, 60.0) * if (chance(.3)) 3 else 1
                 repo.editPerson(p.id) {
-                    it.copy(seenTs = now, readHold = true, onlineUntil = 0, back = "You saw their message about ${if (m < 60) "${m.roundToInt()} minutes" else "a couple of hours"} ago and didn't answer. ${if (chance(.45)) "A tiny excuse or sorry is fine, two or three words, or none." else "Answer as if nothing happened. No apology."}")
+                    it.copy(seenTs = now, readHold = true, onlineUntil = 0, back = "You saw their message about ${if (m < 60) "${m.roundToInt()} minutes" else "a couple of hours"} ago and didn't answer. ${if (chance(.45)) "Mention it in a few words, in your own way, like: ${excuse(p, now)}" else "Answer as if nothing happened. No apology."}")
                 }
                 return now + (m * MINUTE).toLong()
             }
         }
         return 0
+    }
+
+    /** Why somebody opened a message and didn't answer, going by what they were doing. */
+    private fun excuse(p: Person, now: Long): String {
+        val b = Life.busy(p, now)
+        return when {
+            b.isNotEmpty() && p.role.job == "class" -> listOf("srry i opened this in class", "was in class mb").pick()
+            b.isNotEmpty() -> listOf("srry opened this at work", "couldnt type back then", "was $b").pick()
+            Life.energy(p, now) < 40 -> listOf("mb fell asleep", "passed out sorry", "closed my eyes for one sec").pick()
+            else -> listOf("thought i answered this", "forgot to hit send lol", "mb got distracted", "replied in my head").pick()
+        }
     }
 
     private enum class Haste { NORMAL, QUICK, HELD }
@@ -215,7 +254,8 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             val status = (chat as? Person)?.let { Life.presence(it, now).status } ?: "online"
             val slow = if (heavy(log)) .5 else if (chat is Person) (if (Life.sleep(chat, now) == Sleep.SLEEPY) 1.8 else 1.45 - Life.energy(chat, now) / 200.0) else 1.0
             val (a, b) = if (haste != Haste.NORMAL) 300.0 to 900.0 else when (status) { "online" -> 1200.0 to 5200.0; "dnd" -> 2500.0 to 7000.0; "idle" -> 3500.0 to 9000.0; else -> 5000.0 to 11000.0 }
-            pause((between(a, b) * slow).coerceIn(300.0, 16000.0))
+            val late = if (pace == 0.0 || Dev.pace == 0.0) 0 else (lastMine(recent(id)).maxOfOrNull { it.arrives } ?: 0) - now()
+            pause(max((between(a, b) * slow).coerceIn(300.0, 16000.0), late.coerceIn(0, 15_000) + 600.0))
             repo.editChat(id, seenTs = now())
             repo.editPerson(id) { it.copy(onlineUntil = now() + 9 * MINUTE) }
             val fresh = repo.chat(id) ?: return@launch
@@ -232,16 +272,31 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     /** Stops whatever was on its way, for example when you block someone. */
     fun stop(id: String) { scope.launch { slots.remove(id)?.job?.cancel(); quiet(id) } }
 
+    /** Ends everything before another account moves in, and waits until it has ended. */
+    suspend fun stopAll() = withContext(scope.coroutineContext.minusKey(Job)) {
+        val jobs = slots.values.mapNotNull { it.job } + listOfNotNull(learning)
+        jobs.forEach { it.cancel() }; jobs.joinAll()
+        slots.clear(); _live.value = emptyMap()
+    }
+
     /** "lol", "yeah true", "alr bet": they read it and the chat just ends there. */
     private fun letDie(p: Person, log: List<Message>): Boolean {
-        if (p.back.isNotEmpty()) return false
+        if (Dev.noLeftOnRead || p.back.isNotEmpty()) return false
         val mine = lastMine(log)
         val last = mine.singleOrNull() ?: return false
         return last.media == null && log.count { it.sender != SYS && now() - it.ts < 2 * HOUR } >= 6 && CLOSER.matches(last.text.trim()) && chance(mapOf("clingy" to .3, "chill" to .7)[p.attach] ?: .5)
     }
 
     // ---------- one small human thing per reply ----------
-    private class Moment(val text: String = "", val afk: String = "", val song: Boolean = false)
+    private class Moment(val text: String = "", val afk: String = "", val song: Boolean = false, val link: Share? = null, /** The message of yours their first bubble answers. */ val quote: Message? = null, val slip: Boolean = false)
+    private fun short(m: Message) = prompts.plain(m).take(90)
+
+    private fun linkMoment(p: Person): Moment {
+        val l = World.data.shares.getValue(p.role.cat).let { all -> all.filter { "${p.id}${it.title}" !in shared }.ifEmpty { all } }.pick()
+        shared += "${p.id}${l.title}"
+        return Moment("You're sending them a ${l.kind} link you just came across: \"${l.title}\" from ${l.by}. The app shows it as a card above your text. Write one very short line to go with it, about why you sent it or what it reminds you of. Don't write the address or the title.", link = l)
+    }
+    private val shared = HashSet<String>()
 
     /** The excuse for not sending a picture, from what they are really doing right now. */
     fun picExcuse(p: Person, now: Long): String {
@@ -273,7 +328,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     private suspend fun rollMoment(p: Person, log: List<Message>, nudge: Boolean): Moment {
         val now = now()
         if (heavy(log) && !nudge) return Moment("Something serious is going on with them. Forget being busy, tired or dry. Be warm, plain and direct, stay with them, and tell them to reach someone they trust or local emergency help now.")
-        if (p.back.isNotEmpty()) { repo.editPerson(p.id) { it.copy(back = "") }; return Moment(p.back) }
+        if (p.back.isNotEmpty()) { repo.editPerson(p.id) { it.copy(back = "") }; return Moment(p.back, quote = lastMine(log).lastOrNull()?.takeIf { it.text.isNotEmpty() && now - it.ts > 10 * MINUTE && chance(.35) }) }
         if (nudge) return Moment()
         if (serious(log)) return Moment("They said something that matters. Don't joke it away and don't give a speech. Short and sincere, in your own way.")
         val mine = lastMine(log)
@@ -292,20 +347,27 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 return Moment(songReply(p, song.media?.title ?: "", take))
             }
         }
+        log.takeLast(5).lastOrNull { it.media?.type == Media.LINK && it.sender == p.id }?.let { l ->
+            if (log.count { it.mine && it.ts > l.ts } in 1..2 && chance(.7)) return Moment("They're reacting to the link you sent, \"${l.media?.title}\". You've seen it, so be specific about one part of it that you make up, or be a little let down by their reaction. Short.")
+        }
+        // With several messages waiting, people often answer one of them and quote it.
+        if (mine.size > 1 && chance(.38)) mine.dropLast(if (mine.size > 2) 1 else 0).filter { it.text.length > 3 }.randomOrNull()?.let { return Moment("You answer only this message of theirs: \"${short(it)}\". The app shows it quoted above your reply, so don't repeat it.", quote = it) }
+        if (log.size > 16 && chance(.03)) log.dropLast(10).filter { it.mine && !it.deleted && it.text.length > 14 }.randomOrNull()?.let { return Moment("You scrolled up and answer something they said a while ago: \"${short(it)}\". The app shows it quoted above your reply. Skip their last message or give it one word after a |||.", quote = it) }
         val x = Random.nextDouble()
         if (log.count { now - it.ts < 40 * MINUTE } > 6 && x < .035) {
             val kind = if (p.role.fp.device == "phone") listOf("battery", "battery", "brb", "brb").pick() else listOf("wifi", "brb", "brb").pick()
-            return Moment(when (kind) { "battery" -> "Your phone is about to die. Send only a few words about it, like: hold on 2%"; "wifi" -> "Your internet is cutting out. Send only a few words about it."; else -> "You have to step away right now (${listOf("food is ready", "someone is calling", "someone is at the door", "a quick errand", "laundry").pick()}). Send only two to four words about it, like: brb eating" }, afk = kind)
+            return afk(kind)
         }
         if (mine.size > 2 && chance(.42)) return Moment(listOf("They sent several messages and you skimmed. Answer only the last one and ignore the rest.", "They sent several messages. You missed a question in the middle and don't answer it. Don't point it out.").pick())
         if (chance((if (e < 35) .34 else if (e < 55) .16 else .08) + (if (busy.isNotEmpty()) .08 else .0))) return Moment("You're ${if (e < 45) "tired" else "only half paying attention"}. Reply with one or two words or a single emoji. Something like lol, wdym, fr, bruh, nah, or your own version. Nothing else.")
         val known = p.tier >= 1
         return Moment(
             when {
-                known && x > .965 -> "Send this reply as a voice note. Write only [VOICE: what you say], one to three casual spoken sentences with natural filler words."
-                known && x > .94 -> return Moment("You're sending them the song you have on. Write at most one very short line to go with it.", song = true)
-                x > .915 -> "You type something, send it and delete it straight away. Put the deleted message first as [UNSEND: the message], then |||, then what you say instead. Don't mention that you deleted something."
-                x > .89 -> "Start asking them something, then drop it, like: wait nvm forget i asked. Don't say what it was."
+                known && x > .965 -> VOICE_NOTE
+                known && x > .94 -> return Moment(SONG_LINE, song = true)
+                known && x > .925 -> return linkMoment(p)
+                x > .905 -> "You type something, send it and delete it straight away. Put the deleted message first as [UNSEND: the message], then |||, then what you say instead. Don't mention that you deleted something."
+                x > .885 -> "Start asking them something, then drop it, like: wait nvm forget i asked. Don't say what it was."
                 x > .85 -> "Be confidently wrong about one small detail of what they're talking about. Don't hint that it might be wrong."
                 busy.isNotEmpty() && x > .82 -> "Something near you right now is worth a picture. Mention it in a few words and that you cant send a pic rn because you're $busy."
                 x > .8 -> "Give this a short answer, then say something unrelated that's on your mind."
@@ -318,25 +380,63 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     }
 
     // ---------- one friend answering ----------
-    private suspend fun run(id: String, nudge: String, plan: Plan?): Boolean {
+    private suspend fun run(id: String, nudge: String, plan: Plan?, forced: Moment? = null): Boolean {
         val p = repo.friend(id) ?: return false
         val log = recent(id)
         val texting = nudge.isNotEmpty()
         try {
-            val moment = rollMoment(p, log, texting)
-            val raw = coroutineScope {
-                val dots = launch { pause(if (texting) 0.0 else between(400.0, 1600.0)); typing(id, id) }
-                try { gemini.ask(prompts.system(repo.friend(id) ?: p, now(), moment.text), prompts.contents(id, false, log, nudge, files::base64)) } finally { dots.cancel() }
-            }
+            val moment = forced ?: if (texting && p.tier > 0 && p.greeted && plan == null && chance(.09)) linkMoment(p) else rollMoment(p, log, texting)
+            val raw = waiting(id, listOf(id), if (texting) 0.0 else between(400.0, 1600.0)) { gemini.ask(prompts.system(repo.friend(id) ?: p, now(), moment.text), prompts.contents(id, false, log, nudge, files::base64)) }
             val r = parseReply(p, raw, log.lastOrNull { it.sender == id }, now(), heavy(log))
             if (r.empty) throw ApiError("empty", "No reply came through.")
             if (plan != null) repo.dropPlan(plan)
             slot(id).errorAt = 0
             deliver(id, r, moment, texting, heavy(log))
             return true
-        } catch (e: CancellationException) { throw e }
+        } catch (e: CancellationException) { quiet(id); throw e }
         catch (e: Exception) { failed(id, e, texting); return false }
     }
+
+    /**
+     * Shows dots while Gemini works, the way someone starts, stops to think and starts again. However the work ends,
+     * the dots end with it, so they can never stay behind.
+     */
+    private suspend fun waiting(id: String, who: List<String>, first: Double, work: suspend () -> String): String = coroutineScope {
+        val dots = who.mapIndexed { i, w ->
+            launch {
+                pause(first + i * between(700.0, 2600.0))
+                while (true) { typing(id, w); delay(between(4000, 9000)); stopped(id, w); delay(between(1500, 5000)) }
+            }
+        }
+        try { work() } finally { dots.forEach { it.cancel() }; who.forEach { stopped(id, it) } }
+    }
+
+    // ---------- Developer Mode ----------
+    /** Makes one thing happen at once instead of waiting for chance. */
+    fun force(id: String, what: Force, lore: Lore? = null): Job = scope.launch {
+        val p = repo.friend(id) ?: return@launch
+        val s = slot(id)
+        s.job?.cancelAndJoin()
+        s.delivering = false
+        quiet(id)
+        val first = "(app information: nobody has texted in a while and you're texting first. One short message. Don't repeat anything you already said.)"
+        s.job = scope.launch {
+            when (what) {
+                Force.TEXT -> run(id, prompts.nudge(p, if (p.greeted) Nudge.REGULAR else Nudge.FIRST, now()).first, null, Moment())
+                Force.WRONG_CHAT -> run(id, prompts.wrongChat(p), null, Moment())
+                Force.BATTERY -> run(id, first, null, afk("battery"))
+                Force.VOICE -> run(id, first, null, Moment(VOICE_NOTE))
+                Force.SONG -> run(id, first, null, Moment(SONG_LINE, song = true))
+                Force.LINK -> run(id, first, null, linkMoment(p))
+                Force.EDIT -> run(id, first, null, Moment(slip = true))
+                Force.GOSSIP -> run(id, lore?.let { prompts.gossip(it) } ?: first, null, Moment())
+            }
+            repo.editPerson(id) { it.copy(greeted = true) }
+        }
+        s.job?.join()
+    }
+
+    private fun afk(kind: String) = Moment(when (kind) { "battery" -> "Your phone is about to die. Send only a few words about it, like: hold on 2%"; "wifi" -> "Your internet is cutting out. Send only a few words about it."; else -> "You have to step away right now (${listOf("food is ready", "someone is calling", "someone is at the door", "a quick errand", "laundry").pick()}). Send only two to four words about it, like: brb eating" }, afk = kind)
 
     private fun failed(id: String, e: Exception, nudge: Boolean) {
         val s = slot(id)
@@ -348,33 +448,35 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     }
 
     /** Real words a minute. PC people type in bursts, phone people are slower and stop halfway more often. */
-    private suspend fun typeOut(chatId: String, p: Person, text: String, heavy: Boolean, group: Boolean) {
+    private suspend fun typeOut(chatId: String, p: Person, text: String, heavy: Boolean, group: Boolean, already: Double = 0.0) {
+        if (Dev.noTyping) return
         val now = now()
         val pc = p.role.fp.device == "pc"
         val tired = (if (Life.sleep(p, now) == Sleep.SLEEPY) 1.4 else 1.0) * (1.2 - Life.energy(p, now) / 400.0)
-        val ms = (((if (pc) 350 else 700) + text.length / (p.wpm() * 5.0) * MINUTE * between(.7, 1.15)) * tired).coerceIn(500.0, if (heavy) 5000.0 else if (pc) 11000.0 else 16000.0)
-        if (!heavy && chance(if (group) .05 else if (pc) .08 else .15)) { typing(chatId, p.id); pause(between(2000.0, 5000.0)); quiet(chatId); pause(between(1500.0, 4500.0)) }
-        typing(chatId, p.id)
-        if (pc || ms < 5000) { pause(ms); return }
-        pause(ms * .55)
-        if (chance(.35)) { quiet(chatId); pause(between(600.0, 1800.0)); typing(chatId, p.id) }
-        pause(ms * .45)
+        val ms = ((((if (pc) 350 else 700) + text.length / (p.wpm() * 5.0) * MINUTE * between(.7, 1.15)) * tired).coerceIn(500.0, if (heavy) 5000.0 else if (pc) 11000.0 else 16000.0) - already).coerceAtLeast(400.0)
+        try {
+            if (!heavy && already == 0.0 && chance(if (group) .05 else if (pc) .08 else .15)) { typing(chatId, p.id); pause(between(2000.0, 5000.0)); stopped(chatId, p.id); pause(between(1500.0, 4500.0)) }
+            typing(chatId, p.id)
+            if (pc || ms < 5000) { pause(ms); return }
+            pause(ms * .55)
+            if (chance(.35)) { stopped(chatId, p.id); pause(between(600.0, 1800.0)); typing(chatId, p.id) }
+            pause(ms * .45)
+        } finally { stopped(chatId, p.id) }
     }
 
-    private suspend fun sayBubble(chatId: String, p: Person, text: String, heavy: Boolean, group: Boolean): Boolean {
-        typeOut(chatId, p, text, heavy, group)
+    private suspend fun sayBubble(chatId: String, p: Person, text: String, heavy: Boolean, group: Boolean, reply: Reply? = null, already: Double = 0.0, slip: Boolean = false): Boolean {
+        typeOut(chatId, p, text, heavy, group, already)
         if (repo.chat(chatId) == null) return false
-        quiet(chatId)
         val rate = p.typo * (if (Life.sleep(p, now()) == Sleep.SLEEPY) 2.0 else 1.0) * (if (p.cond == "dyslexia") 1.8 else 1.0)
-        val bad = if (!heavy && chance(rate)) slip(text) else null
-        val m = receive(chatId, p, bad?.first ?: text) ?: return false
+        val bad = if (slip || !heavy && chance(rate)) slip(text) else null
+        val m = receive(chatId, p, bad?.first ?: text, reply = reply) ?: return false
         if (bad == null) {
             // A thumb slips and the same message goes out twice.
             if (!group && !heavy && text.length < 60 && chance(.012)) { pause(between(200.0, 700.0)); val twin = receive(chatId, p, text) ?: return false; if (chance(.6)) { pause(between(1200.0, 3000.0)); unsend(twin.id) } }
             return true
         }
-        val x = Random.nextDouble()
-        if (x < .42) { pause(between(1500.0, 3600.0)); repo.editMessage(m.id) { it.copy(text = text, edited = true) } }
+        val x = if (slip) 0.0 else Random.nextDouble()
+        if (x < .42) { pause(between(1500.0, 3600.0)); repo.editMessage(m.id) { it.copy(text = text, edited = true, was = bad.first) } }
         else if (x < .78) { pause(between(700.0, 1600.0)); return receive(chatId, p, "*" + bad.second) != null }
         return repo.chat(chatId) != null
     }
@@ -396,16 +498,18 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             receive(id, p, "", Media(Media.VOICE, title = r.voice, w = (r.voice.split(Regex("\\s+")).size / 2.5).roundToInt().coerceIn(2, 90)))
         }
         if (r.unsend.isNotEmpty() && !heavy) {
-            typeOut(id, p, r.unsend, heavy, false); quiet(id)
+            typeOut(id, p, r.unsend, heavy, false)
             val m = receive(id, p, r.unsend); pause(between(1300.0, 3200.0)); if (m != null) unsend(m.id); pause(between(500.0, 1500.0))
         }
         if (moment.song) {
             val t = Life.presence(p, now()).rich?.track ?: World.track(p, "${now()}")
             receive(id, p, "", Media(Media.MUSIC, title = t.title, by = t.by, w = World.trackSeconds(t))); pause(700.0)
         }
+        moment.link?.let { l -> receive(id, p, "", Media(Media.LINK, title = l.title, by = l.by, kind = l.kind, w = l.w)); pause(between(600.0, 1500.0)) }
+        val quote = moment.quote?.let { Reply(it.id, it.sender, previewOf(it).take(160)) }
         for ((i, b) in r.bubbles.withIndex()) {
             if (repo.friend(id)?.blocked != false) break
-            if (!sayBubble(id, p, b, heavy, false)) break
+            if (!sayBubble(id, p, b, heavy, false, if (i == 0) quote else null, slip = moment.slip && i == 0)) break
             if (i < r.bubbles.size - 1) pause(between(150.0, 500.0))
         }
         s.delivering = false
@@ -427,9 +531,9 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         else repo.friend(id)?.let { f -> if (f.sinceMem >= f.memAt) learning = scope.launch { learn(id) } }
     }
 
-    private suspend fun receive(chatId: String, from: Person, text: String, media: Media? = null): Message? {
+    private suspend fun receive(chatId: String, from: Person, text: String, media: Media? = null, reply: Reply? = null): Message? {
         val chat = repo.chat(chatId) ?: return null
-        val m = repo.addMessage(Message(newId(), chatId, from.id, text, now(), media))
+        val m = repo.addMessage(Message(newId(), chatId, from.id, text, now(), media, reply))
         val open = signals.openChat == chatId
         val me = repo.me
         val silent = chat.muted || repo.friend(from.id)?.muted == true || me.status == "dnd" && repo.settings.dndQuiet
@@ -459,39 +563,48 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
             val up = repo.members(g).filter { !it.blocked && (Life.sleep(it, now) != Sleep.ASLEEP || heavy) && now > it.afkUntil }.shuffled()
             if (up.isEmpty()) { if (!nudge) repo.editChat(id, holdUntil = max(holdFor(g, log, now), now + 5 * MINUTE)); return false }
             val last = log.lastOrNull()?.text?.lowercase() ?: ""
-            val named = up.filter { it.username in last || it.name.lowercase() in last }
+            val named = up.filter { p -> p.username in last || p.shown.trim().length > 2 && Regex("(^|\\W)${Regex.escape(p.shown.trim().lowercase())}($|\\W)").containsMatchIn(last) }
             val speakers = (named + up).distinct().take(max(named.size, 1 + Random.nextInt(min(4, up.size))))
-            val raw = coroutineScope {
-                val dots = launch { pause(between(800.0, 2500.0)); typing(id, speakers[0].id) }
-                try { gemini.ask(prompts.group(g, speakers, nudge, !nudge && serious(log), now), prompts.contents(id, true, log, if (nudge) "(app information: the chat has been quiet)" else "", files::base64), json = true) } finally { dots.cancel() }
-            }
+            val raw = waiting(id, speakers.take(1 + Random.nextInt(3)).map { it.id }, between(800.0, 2500.0)) { gemini.ask(prompts.group(g, speakers, nudge, !nudge && serious(log), now), prompts.contents(id, true, log, if (nudge) "(app information: the chat has been quiet)" else "", files::base64), json = true) }
             val j = looseJson(raw)
             val lines = ((j as? JsonArray) ?: j.at("messages").items()).mapNotNull { x ->
                 val who = x.at("who").str().removePrefix("@").lowercase()
                 val p = speakers.find { it.username == who || it.name.lowercase() == who } ?: return@mapNotNull null
                 val t = fingerprint(p, cleanBubble(p, x.at("text").str().take(600).replace(Regex("\\[[A-Z]+:?[^\\]]*\\]"), "").replace(Regex("\\|{3,}"), " ")), now)
-                if (t.isEmpty()) null else p to t
+                if (t.isEmpty()) return@mapNotNull null
+                val re = x.at("re").str().trim().trimEnd('.', '…').take(40).lowercase()
+                Line(p, t, if (re.length < 3) null else log.dropLast(1).lastOrNull { !it.deleted && it.sender != p.id && it.text.lowercase().startsWith(re) }?.let { Reply(it.id, it.sender, previewOf(it).take(160)) })
             }.take(6)
             if (lines.isEmpty()) throw ApiError("empty", "No reply came through.")
             s.errorAt = 0
             s.delivering = true
             s.again = false
-            for ((i, l) in lines.withIndex()) {
-                val (p, t) = l
-                if (repo.friend(p.id) == null) continue
-                if (!sayBubble(id, p, t, heavy, true)) break
-                repo.editPerson(p.id) { it.copy(onlineUntil = now() + 6 * MINUTE) }
-                if (s.again) break // you spoke, so the room reacts to that instead
-                if (i < lines.size - 1) pause(if (lines[i + 1].first.id == p.id) between(200.0, 600.0) else between(900.0, 3200.0))
+            coroutineScope {
+                var early: Job? = null; var since = 0L
+                for ((i, l) in lines.withIndex()) {
+                    val p = l.who
+                    if (repo.friend(p.id) == null) continue
+                    // Whoever is next often starts before this one is done, so two or three people type at once.
+                    val next = lines.getOrNull(i + 1)?.who?.takeIf { it.id != p.id && !Dev.noTyping && chance(.6) }
+                    val head = if (since > 0) (now() - since).toDouble().coerceAtMost(8000.0) else 0.0
+                    early?.cancel(); early = null; since = 0
+                    if (next != null) early = launch { pause(between(500.0, 2500.0)); since = now(); typing(id, next.id) }
+                    if (!sayBubble(id, p, l.text, heavy, true, l.reply, head)) break
+                    repo.editPerson(p.id) { it.copy(onlineUntil = now() + 6 * MINUTE) }
+                    if (s.again) break // you spoke, so the room reacts to that instead
+                    if (i < lines.size - 1) pause(if (lines[i + 1].who.id == p.id) between(200.0, 600.0) else between(900.0, 3200.0))
+                }
+                early?.cancel()
             }
             s.delivering = false
             quiet(id)
             repo.editChat(id, awaiting = s.again)
             if (s.again) { s.again = false; s.job = null; schedule(id) }
             return true
-        } catch (e: CancellationException) { throw e }
+        } catch (e: CancellationException) { quiet(id); throw e }
         catch (e: Exception) { failed(id, e, nudge); return false }
     }
+    private class Line(val who: Person, val text: String, val reply: Reply?)
 
     // ---------- the hidden memory vault ----------
     private suspend fun learn(id: String) {
@@ -518,7 +631,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
         val mu = repo.mutuals(p)
         val ok = items.filter { !PRIVATE.containsMatchIn(it) && !HEAVY.containsMatchIn(it) }
         if (mu.isEmpty() || ok.isEmpty() || p.tier < 1 || !chance(.4)) return
-        repo.addLore(app.nookdm.chat.data.Lore(ts = now, a = p.id, b = mu.pick().id, text = ok.pick(), tell = true))
+        repo.addLore(Lore(ts = now, a = p.id, b = mu.pick().id, text = ok.pick(), tell = true))
     }
 
     // ---------- friends texting first ----------
@@ -537,7 +650,7 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
                 if (p != null && Life.sleep(p, now) == Sleep.ASLEEP) { repo.editChat(c.id, nextPingAt = Life.wakeTime(p, now) + between(5 * MINUTE, 60 * MINUTE)); continue }
                 if (!first && repo.me.status == "dnd" && !s.dndPings && p?.attach != "clingy") { repo.editChat(c.id, nextPingAt = now + 30 * MINUTE); continue }
                 val next = rollPing(c, now)
-                if (c.pings >= 3) { repo.editChat(c.id, nextPingAt = next); continue } // three unanswered in a row is enough
+                if (c.pings >= 3 * Dev.boost) { repo.editChat(c.id, nextPingAt = next); continue } // three unanswered in a row is enough
                 var ok = false
                 val job = scope.launch {
                     ok = if (p == null) runGroup(c.id, true)

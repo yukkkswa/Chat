@@ -60,11 +60,11 @@ private val MARK = Regex("(https?://[^\\s<>\"]+[^\\s<>\".,!?)'])|\\*\\*(.+?)\\*\
 @Composable
 fun EmojiText(
     text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, fontSize: TextUnit = TextUnit.Unspecified, fontWeight: FontWeight? = null, maxLines: Int = Int.MAX_VALUE,
-    textAlign: TextAlign? = null, lineHeight: TextUnit = TextUnit.Unspecified, style: TextStyle = LocalTextStyle.current, rich: Boolean = false, linkColor: Color = Color.Unspecified, tail: String = "", emojiSize: Float = 1.28f, masked: Boolean = false, onLayout: ((TextLayoutResult) -> Unit)? = null,
+    textAlign: TextAlign? = null, lineHeight: TextUnit = TextUnit.Unspecified, style: TextStyle = LocalTextStyle.current, rich: Boolean = false, linkColor: Color = Color.Unspecified, /** Small and quiet, after the last word. */ tail: String = "", emojiSize: Float = 1.28f, masked: Boolean = false, onLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
     val hits = remember(text) { Emoji.find(text) }
-    if (hits.isEmpty() && !rich) { Text(text + tail, modifier, color, fontSize = fontSize, fontWeight = fontWeight, maxLines = maxLines, overflow = TextOverflow.Ellipsis, textAlign = textAlign, lineHeight = lineHeight, style = style, onTextLayout = onLayout ?: {}); return }
-    val out = remember(text, rich, linkColor, tail) {
+    if (hits.isEmpty() && !rich && tail.isEmpty()) { Text(text, modifier, color, fontSize = fontSize, fontWeight = fontWeight, maxLines = maxLines, overflow = TextOverflow.Ellipsis, textAlign = textAlign, lineHeight = lineHeight, style = style, onTextLayout = onLayout ?: {}); return }
+    val out = remember(text, rich, linkColor, tail, color) {
         fun AnnotatedString.Builder.plain(from: Int, to: Int) {
             var i = from
             for (h in hits) if (h.start >= from && h.end <= to) { append(text, i, h.start); appendInlineContent(h.text, h.text); i = h.end }
@@ -86,7 +86,7 @@ fun EmojiText(
                 i = m.range.last + 1
             }
             plain(i, text.length)
-            append(tail)
+            if (tail.isNotEmpty()) withStyle(SpanStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Normal, color = color.copy(alpha = .5f))) { append(tail) }
         }
     }
     val inline = remember(hits, emojiSize) { hits.map { it.text }.distinct().associateWith { e -> InlineTextContent(Placeholder(emojiSize.em, emojiSize.em, PlaceholderVerticalAlign.TextCenter)) { Twemoji(e, Modifier.fillMaxSize()) } } }

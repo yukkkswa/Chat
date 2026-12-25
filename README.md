@@ -1,10 +1,10 @@
 # Nook
 
-A private Android chat app whose friends are AI characters written by the Google Gemini API. They send you friend requests, start out as strangers, and have their own country, clock, sleep, week, mood and memory of you. It can look like Discord, WhatsApp, Telegram, Signal, iMessage or Slack, or use its own theme, Lantern.
+A private Android chat app whose friends are AI characters written by the Google Gemini API. They send you friend requests, start out as strangers, and have their own country, clock, sleep, week, mood and memory of you. It can look like Discord, Signal or Telegram.
 
 Nook is written in Kotlin and Jetpack Compose. GitHub builds the APK, so a phone browser is all you need.
 
-Nook is an independent project. It isn't affiliated with Discord, WhatsApp, Telegram, Signal, Apple, Slack, Spotify, Google or KLIPY.
+Nook is an independent project. It isn't affiliated with Discord, Signal, Telegram, Spotify, YouTube, TikTok, SoundCloud, Reddit, Pinterest, Google or KLIPY.
 
 ## Set it up from your phone
 
@@ -57,6 +57,18 @@ Open Nook and go to **Settings > API Keys**.
 
 Tap **Check keys** to test them.
 
+## Accounts
+
+The first screen asks you to sign up with an email, a username and a password. Each account has its own friends, chats, memories and items. Go to **Settings > Account** to switch, log out, change your password or delete an account.
+
+- Accounts live on your phone and in your backup file, not on a server. No email is ever sent, and you can't log in on another phone without the backup file.
+- Passwords are stored as a salted hash. If you forget yours, you can set a new one after confirming your phone's screen lock.
+- API keys are shared by all accounts unless you turn that off in **Settings > Account**.
+
+## Coming from version 3.0
+
+Install 3.1 over it. Nook asks once whether your chats should move into your new account. You can choose **Not now** and do it later.
+
 ## Coming from version 2
 
 Install version 3 over version 2 and your chats move over when it first opens. If you have to uninstall first, export a backup before you do. Backups from versions 1 and 2 still import.
@@ -68,10 +80,11 @@ Install version 3 over version 2 and your chats move over when it first opens. I
 - **Friends text while the app is closed.** Android decides exactly when background work runs, so messages can be late. Battery savers can delay them a lot. If you get none, set Nook's battery use to **Unrestricted** in Android's settings.
 - **Privacy.** Your messages, the pictures you send to a chat and the friends' notes about you go to Google so Gemini can answer. Check [Google's terms](https://ai.google.dev/gemini-api/terms) for how free keys are treated.
 - **Rate limits.** Free Gemini keys have limits. When the chosen model is busy, Nook tries Flash-Lite. You can turn that off in **API Keys**.
-- **The songs, activities and voice notes are made up.** Nothing connects to Spotify or a microphone.
+- **The songs, activities, links and voice notes are made up.** Nothing connects to Spotify, YouTube or a microphone.
+- **Developer Mode.** Tap the version in **Settings > App Info** ten times quickly. It has switches for testing and turns itself off when you close the app.
 
 ## Credits
 
-Emoji are [Twemoji](https://github.com/jdecked/twemoji) 17.0.3, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). GIFs and stickers are powered by KLIPY. Photos come from Pexels and Unsplash, with a credit on each profile. The fonts' licenses are in the app's files.
+Emoji are [Twemoji](https://github.com/jdecked/twemoji) 17.0.3, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). GIFs and stickers are powered by KLIPY. Photos come from Pexels and Unsplash, with a credit on each profile. The font is Figtree, and its license is in the app's files.
 
 Developers: see [CLAUDE.md](CLAUDE.md) for how the code is laid out.

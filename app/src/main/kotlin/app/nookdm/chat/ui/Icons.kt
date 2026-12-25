@@ -1,6 +1,7 @@
 package app.nookdm.chat.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -12,7 +13,7 @@ private fun icon(name: String, vararg paths: Pair<String, Float>): ImageVector =
     for ((d, w) in paths) addPath(PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.White), strokeLineWidth = w, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
 }.build()
 
-private fun solid(name: String, d: String): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply { addPath(PathParser().parsePathString(d).toNodes(), fill = SolidColor(Color.White)) }.build()
+private fun solid(name: String, d: String): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply { addPath(PathParser().parsePathString(d).toNodes(), pathFillType = PathFillType.EvenOdd, fill = SolidColor(Color.White)) }.build()
 
 /** Line icons drawn for Nook. */
 object Ic {
@@ -65,5 +66,20 @@ object Ic {
     val send = solid("send", "M3.4 20.4l17.9-7.7a.8.8 0 0 0 0-1.4L3.4 3.6a.7.7 0 0 0-1 .8l1.9 6.1 9.2 1.5-9.2 1.5-1.9 6.1a.7.7 0 0 0 1 .8z")
     val sendUp = icon("sendUp", "M12 19V5.5M6 11l6-6 6 6" to 2.7f)
     val sendPlane = solid("sendPlane", "M3 11.2L20.5 4.3c.8-.3 1.5.2 1.2 1.4l-3 13.6c-.2 1-.8 1.2-1.6.8l-4.4-3.3-2.2 2.1c-.6.6-1 .5-1.1-.3l-.9-5.1 8.4-7.3-10.2 6.4-3.7-1.2c-.9-.3-.9-.9 0-1.2z")
-    val flame = solid("flame", "M12 3c.6 3.7 5.5 5.6 5.5 11.2A5.5 5.5 0 0 1 12 20a5.500 5.5 0 0 1-5.5-5.8c0-2.5 1.3-3.8 2-5.7 1 .6 1.6 1.3 1.8 2.5C11.5 9 11 6 12 3z")
+    val clip = icon("clip", "M19.5 11.5l-7.6 7.6a4.8 4.8 0 0 1-6.8-6.8l8-8a3.200 3.2 0 0 1 4.600 4.600l-7.900 7.900a1.600 1.600 0 0 1-2.300-2.300l7.200-7.200" to 1.8f)
+    val logout = icon("logout", "M10 4H6.500A2.500 2.500 0 0 0 4 6.500v11A2.500 2.500 0 0 0 6.500 20H10M15.500 7.500L20 12l-4.500 4.500M20 12H9.500" to 1.9f)
+    val code = icon("code", "M8.500 7L3.500 12l5 5M15.500 7l5 5-5 5M13.500 5l-3 14" to 1.9f)
+    val swap = icon("swap", "M4 9h14M14.500 5l4 4-4 4M20 15.500H6M9.500 11.500l-4 4 4 4" to 1.9f)
+    val mail = icon("mail", "M6 5h12a2.500 2.500 0 0 1 2.500 2.500v9a2.500 2.500 0 0 1 -2.500 2.500H6a2.500 2.500 0 0 1 -2.500 -2.500v-9A2.500 2.500 0 0 1 6 5zM4 7.500l8 5.500 8-5.500" to 1.9f)
+    val eyeOff = icon("eyeOff", "M5 5l14 14M9.500 6a9.500 9.500 0 0 1 2.500-.4c6 0 9.500 6.400 9.500 6.400a17 17 0 0 1-2.700 3.300M6.600 7.700A16.500 16.500 0 0 0 2.500 12S6 18.400 12 18.400c1.500 0 2.800-.4 4-1M10 10.200a3 3 0 0 0 4 4" to 1.9f)
+    val face = icon("face", "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" to 1.9f, "M8.900 10a3.100 3.100 0 1 0 6.200 0a3.100 3.100 0 1 0 -6.200 0M6 18.500c1-2.600 3.200-3.900 6-3.900s5 1.300 6 3.900" to 1.9f)
+    val filter = icon("filter", "M4 7.500h16M7 12h10M10 16.500h4" to 1.9f)
+    val eyeRead = icon("eyeRead", "M12 3.500a8.500 8.500 0 1 0 8.500 8.500M8.500 11.500l3.200 3.200L20.500 5" to 1.9f)
+    // Filled, for the cards and bars that use solid shapes.
+    val msgFill = solid("msgFill", "M12 3.500c5.300 0 9 3.400 9 8s-3.700 8-9 8c-1 0-2-.1-2.900-.4L4.600 21c-.6.200-1.100-.3-.9-.9l1-3.500C3.600 15.200 3 13.500 3 11.500c0-4.600 3.700-8 9-8z")
+    val usersFill = solid("usersFill", "M9 12.200a3.900 3.900 0 1 0 0-7.800 3.900 3.900 0 0 0 0 7.800zM1.800 19.200c.5-3.700 3.300-5.600 7.200-5.600s6.700 1.900 7.200 5.600c.1.700-.4 1.200-1.100 1.200H2.900c-.7 0-1.200-.5-1.100-1.200zM16 12.200a3.900 3.900 0 0 0 1-7.500c-.6-.2-1.100-.2-1.600-.1a5.800 5.800 0 0 1 .1 7.500zM18 20.400h3.200c.7 0 1.200-.5 1.100-1.200-.4-2.900-2.200-4.700-4.900-5.300 1.200 1.500 1.700 3.500 1.600 5.200 0 .5-.4 1-1 1.300z")
+    val shopFill = solid("shopFill", "M5.600 3.500h12.800c.6 0 1.100.4 1.300 1l1.700 4.700c.1.300.1.600 0 .8a3 3 0 0 1-5.300 1 3.100 3.100 0 0 1-4.100.9 3.100 3.100 0 0 1-4.100-.9 3 3 0 0 1-5.300-1c-.1-.2-.1-.5 0-.8l1.700-4.700c.2-.6.700-1 1.300-1zM4.500 13.600V19c0 .8.700 1.500 1.500 1.500h3.500V16h5v4.500H18c.8 0 1.500-.7 1.500-1.500v-5.400a4.600 4.600 0 0 1-3.500-.9 4.700 4.700 0 0 1-4 .9 4.700 4.700 0 0 1-4-.9 4.600 4.600 0 0 1-3.500.9z")
+    val gearFill = solid("gearFill", "M10.300 2.700h3.400l.5 2.500c.6.200 1.200.5 1.700.9l2.400-.9 1.700 3-1.900 1.700a7 7 0 0 1 0 2.200l1.900 1.700-1.700 3-2.400-.9c-.5.400-1.100.7-1.700.9l-.5 2.500h-3.400l-.5-2.500c-.6-.2-1.200-.5-1.700-.9l-2.400.9-1.700-3 1.900-1.700a7 7 0 0 1 0-2.200L4 8.200l1.700-3 2.400.9c.5-.4 1.100-.7 1.700-.9zM12 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z")
+    val smileFill = solid("smileFill", "M12 2.500a9.500 9.500 0 1 0 0 19 9.500 9.500 0 0 0 0-19zM8.500 8.200a1.400 1.400 0 1 1 0 2.800 1.400 1.400 0 0 1 0-2.800zM15.500 8.200a1.400 1.400 0 1 1 0 2.800 1.400 1.400 0 0 1 0-2.800zM7 13.300h10c.3 0 .6.300.5.700-.6 2.700-2.700 4.500-5.500 4.500S7.100 16.700 6.500 14c-.1-.4.200-.7.5-.7z")
+    val giftFill = solid("giftFill", "M4 7.500h2.400A2.700 2.700 0 0 1 6 6c0-1.500 1.200-2.700 2.700-2.700 1.400 0 2.500.9 3.300 2.200.8-1.300 1.900-2.200 3.300-2.200C16.800 3.300 18 4.500 18 6c0 .5-.1 1-.4 1.500H20c.6 0 1 .4 1 1V11h-8V7.500h-2V11H3V8.500c0-.6.4-1 1-1zM4 12.500h7v8H5.500c-.8 0-1.500-.7-1.500-1.500zM13 12.500h7V19c0 .8-.7 1.500-1.500 1.500H13z")
 }

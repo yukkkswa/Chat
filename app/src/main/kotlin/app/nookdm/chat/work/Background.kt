@@ -61,6 +61,8 @@ object Background {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(REGULAR, ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequestBuilder<LifeWorker>(15, TimeUnit.MINUTES).setConstraints(online).build())
     }
 
+    fun now(context: Context) { WorkManager.getInstance(context).enqueueUniqueWork("nook-now", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<LifeWorker>().setConstraints(online).build()) }
+
     /** One extra wake-up for exactly when somebody has something to say. */
     fun wakeAt(context: Context, at: Long?, after: Boolean = false) {
         val w = WorkManager.getInstance(context)

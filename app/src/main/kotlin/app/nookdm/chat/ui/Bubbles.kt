@@ -4,6 +4,7 @@ import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -11,10 +12,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -52,11 +55,8 @@ class BubbleShape(private val theme: String, private val mine: Boolean, private 
         // Corners on the outer side: the one you write from.
         var top = 0f; var bottom = 0f; val inner: Float
         when (theme) {
-            "whatsapp" -> { inner = r(10); top = if (first) 0f else inner; bottom = inner }
-            "telegram" -> { inner = r(15); top = if (first) inner else r(6); bottom = if (last) r(4) else r(6) }
-            "signal" -> { inner = r(18); top = if (first) inner else r(5); bottom = if (last) inner else r(5) }
-            "imessage" -> { inner = r(19); top = inner; bottom = inner }
-            else -> { inner = r(20); top = inner; bottom = if (last) r(5) else inner }
+            "telegram" -> { inner = r(17); top = if (first) inner else r(6); bottom = if (last) inner else r(6) }
+            else -> { inner = r(18); top = if (first) inner else r(4); bottom = if (last) inner else r(4) }
         }
         val w = size.width; val h = size.height
         fun c(v: Float) = CornerRadius(v)
@@ -64,9 +64,7 @@ class BubbleShape(private val theme: String, private val mine: Boolean, private 
         fun x(v: Float) = if (mine) w + v.dp.toPx() else -v.dp.toPx()
         val tail = Path()
         when {
-            theme == "whatsapp" && first -> { tail.moveTo(x(-8f), 0f); tail.lineTo(x(7f), 0f); tail.quadraticTo(x(9.5f), 1.dp.toPx(), x(7.5f), 3.5.dp.toPx()); tail.lineTo(x(-1f), 13.dp.toPx()); tail.lineTo(x(-8f), 13.dp.toPx()); tail.close() }
-            theme == "telegram" && last -> { tail.moveTo(x(-7f), h); tail.lineTo(x(6f), h); tail.quadraticTo(x(.5f), h - 4.dp.toPx(), x(0f), h - 12.dp.toPx()); tail.lineTo(x(-7f), h - 12.dp.toPx()); tail.close() }
-            theme == "imessage" && last -> {
+            theme == "telegram" && last -> {
                 fun y(v: Float) = h - v.dp.toPx()
                 tail.moveTo(x(-1f), y(15f)); tail.cubicTo(x(-.6f), y(8f), x(1f), y(2.6f), x(6f), y(.2f)); tail.cubicTo(x(6.4f), y(0f), x(6f), y(-.3f), x(5.4f), y(-.2f)); tail.cubicTo(x(.5f), y(0f), x(-3.5f), y(1.5f), x(-6.5f), y(4.5f)); tail.lineTo(x(-14f), y(12f)); tail.close()
             }
@@ -86,7 +84,7 @@ class TextLines { var layout: TextLayoutResult? = null }
 fun TimeAfterText(lines: TextLines, time: @Composable () -> Unit, text: @Composable () -> Unit) = Layout(contents = listOf(text, time)) { (t, m), c ->
     val stamp = m.first().measure(c.copy(minWidth = 0, minHeight = 0))
     val body = t.first().measure(c.copy(minWidth = 0, minHeight = 0))
-    val gap = 9.dp.roundToPx()
+    val gap = 8.dp.roundToPx()
     val l = lines.layout
     val end = if (l == null || l.lineCount == 0) body.width else ceil(l.getLineRight(l.lineCount - 1)).toInt()
     val fits = end + gap + stamp.width <= c.maxWidth
@@ -103,18 +101,14 @@ fun Modifier.wallpaper(on: Boolean): Modifier {
     val s = skin
     val base = background(s.chat)
     if (!on) return base
-    return when (s.id) {
-        "whatsapp", "telegram" -> base.drawWithCache {
-            val art = PathParser().parsePathString(DOODLES).toPath()
-            val k = if (s.id == "telegram") 1.22.dp.toPx() else 1.dp.toPx(); val step = 180 * k
-            val line = if (s.id == "telegram") Color(0xFF6AB2F2).copy(alpha = .075f) else Color.White.copy(alpha = .05f)
-            onDrawBehind {
-                if (s.id == "telegram") drawRect(Brush.linearGradient(listOf(Color(0xFF0E1621), Color(0xFF13202D), Color(0xFF0E1621))))
-                var y = 0f; while (y < size.height) { var x = 0f; while (x < size.width) { translate(x, y) { scale(k, k, Offset.Zero) { drawPath(art, line, style = Stroke(1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)) } }; x += step }; y += step }
-            }
+    if (s.id != "telegram") return base
+    return base.drawWithCache {
+        val art = PathParser().parsePathString(DOODLES).toPath()
+        val k = 1.22.dp.toPx(); val step = 180 * k
+        onDrawBehind {
+            drawRect(Brush.linearGradient(listOf(Color(0xFF0D1722), Color(0xFF14273A), Color(0xFF0F1B2A), Color(0xFF10202B))))
+            var y = 0f; while (y < size.height) { var x = 0f; while (x < size.width) { translate(x, y) { scale(k, k, Offset.Zero) { drawPath(art, Color(0xFF6AB2F2).copy(alpha = .07f), style = Stroke(1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)) } }; x += step }; y += step }
         }
-        "lantern" -> base.drawBehind { drawRect(Brush.radialGradient(listOf(Color(0xFF7A3C12).copy(alpha = .34f), Color.Transparent), Offset(size.width / 2, size.height * 1.05f), size.width * .95f)) }
-        else -> base
     }
 }
 
@@ -131,19 +125,17 @@ fun rememberFrost(): Frost { val l = rememberGraphicsLayer(); return remember(l)
 fun Modifier.frostSource(f: Frost): Modifier = if (!f.real) this else onGloballyPositioned { f.origin = it.positionInRoot() }.drawWithContent { f.source.record { this@drawWithContent.drawContent() }; drawLayer(f.source) }
 
 @Composable
-fun Modifier.frosted(f: Frost, tint: Color): Modifier {
+fun Modifier.frosted(f: Frost, tint: Color, strength: Float = .72f): Modifier {
     if (!f.real) return background(tint.copy(alpha = .96f))
     val blur = rememberGraphicsLayer()
     var at by remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { at = it.positionInRoot() }.clipToBounds().drawBehind {
         if (Build.VERSION.SDK_INT >= 31) blur.renderEffect = RenderEffect.createBlurEffect(24.dp.toPx(), 24.dp.toPx(), Shader.TileMode.CLAMP).asComposeRenderEffect()
         blur.record { translate(f.origin.x - at.x, f.origin.y - at.y) { drawLayer(f.source) } }
-        drawLayer(blur); drawRect(tint.copy(alpha = .72f))
+        drawLayer(blur); drawRect(tint.copy(alpha = strength))
     }
 }
 
-/** Lamp light around something, fading to nothing before it ends. */
-fun Modifier.glow(strength: Float): Modifier = if (strength < .01f) this else drawBehind {
-    val rx = size.width * .5f + 46.dp.toPx(); val ry = size.height * .5f + 34.dp.toPx(); val c = Color(0xFFFF9A3C)
-    scale(1f, ry / rx) { drawCircle(Brush.radialGradient(0f to c.copy(alpha = strength), .6f to c.copy(alpha = strength * .55f), 1f to Color.Transparent, center = center, radius = rx), rx) }
-}
+/** One floating piece of glass: blurred, tinted, with a thin light edge. */
+@Composable
+fun Modifier.glass(f: Frost, shape: Shape, strength: Float = .8f): Modifier = shadow(10.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = .5f), spotColor = Color.Black.copy(alpha = .5f)).clip(shape).frosted(f, Color(0xFF1C2834), strength).border(.7.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .16f), Color.White.copy(alpha = .04f))), shape)

@@ -39,12 +39,8 @@ object SoundPack {
     )
     private val themes = mapOf(
         "discord" to mapOf("send" to listOf(s(420.0, 620.0, 0.0, .06, .045)), "receive" to listOf(s(740.0, 520.0, 0.0, .07, .06)), "notif" to listOf(t(587.0, 0.0, .09, .07), t(880.0, .09, .2, .07))),
-        "whatsapp" to mapOf("send" to listOf(n(2600.0, 900.0, .05, .09), s(1100.0, 700.0, 0.0, .045, .035)), "receive" to listOf(s(620.0, 980.0, 0.0, .07, .055)), "notif" to listOf(s(1046.0, 1046.0, 0.0, .07, .06), s(1318.0, 1318.0, .1, .07, .06), s(1568.0, 1568.0, .2, .16, .055))),
         "telegram" to mapOf("send" to listOf(s(900.0, 1500.0, 0.0, .07, .035)), "receive" to listOf(s(1318.0, 1318.0, 0.0, .1, .045), s(1760.0, 1760.0, .07, .2, .035)), "notif" to listOf(s(1318.0, 1318.0, 0.0, .16, .055), s(1975.0, 1975.0, .11, .34, .045))),
         "signal" to mapOf("send" to listOf(s(500.0, 500.0, 0.0, .045, .04)), "receive" to listOf(s(392.0, 392.0, 0.0, .11, .06), s(523.0, 523.0, .1, .16, .05)), "notif" to listOf(s(392.0, 392.0, 0.0, .12, .07), s(523.0, 523.0, .12, .12, .07), s(392.0, 392.0, .24, .24, .06))),
-        "imessage" to mapOf("send" to listOf(n(500.0, 4200.0, .24, .08), s(320.0, 1250.0, 0.0, .19, .035)), "receive" to listOf(s(990.0, 990.0, 0.0, .08, .05), s(1320.0, 1320.0, .06, .2, .04)), "notif" to listOf(t(1174.0, 0.0, .1, .06), t(1568.0, .1, .1, .06), t(1174.0, .2, .26, .05))),
-        "slack" to mapOf("send" to listOf(Note(Wave.SQUARE, 330.0, 330.0, 0.0, .03, .02)), "receive" to listOf(t(700.0, 0.0, .045, .07), t(940.0, .07, .06, .06)), "notif" to listOf(t(660.0, 0.0, .05, .08), t(880.0, .08, .05, .08), t(1100.0, .2, .1, .07))),
-        "lantern" to mapOf("send" to listOf(n(700.0, 300.0, .2, .07), s(220.0, 330.0, 0.0, .22, .04)), "receive" to listOf(s(440.0, 440.0, 0.0, .5, .045), s(660.0, 660.0, .04, .6, .03)), "notif" to listOf(s(330.0, 330.0, 0.0, .7, .055), s(495.0, 495.0, .12, .8, .045), s(660.0, 660.0, .26, .9, .035))),
     )
 
     fun notes(theme: String, kind: String): List<Note> = themes[theme]?.get(kind) ?: common[kind] ?: emptyList()

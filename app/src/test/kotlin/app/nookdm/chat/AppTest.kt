@@ -9,6 +9,8 @@ import androidx.work.Configuration
 import androidx.work.testing.WorkManagerTestInitHelper
 import app.nookdm.chat.data.*
 import app.nookdm.chat.engine.Catalog
+import app.nookdm.chat.engine.Dev
+import app.nookdm.chat.engine.Force
 import app.nookdm.chat.net.Hosts
 import app.nookdm.chat.work.Background
 import java.util.concurrent.CopyOnWriteArrayList
@@ -45,7 +47,7 @@ class AppTest {
         server.start(); val u = server.url("/").toString().trimEnd('/')
         g = Graph(app, Hosts(u, u, u, u), Room.inMemoryDatabaseBuilder(app, NookDatabase::class.java).build(), "test${System.nanoTime()}")
         g.engine.pace = 0.0
-        runBlocking { g.repo.awaitReady(); g.restore(Demo.backup(withKeys = true)) }
+        runBlocking { g.repo.awaitReady(); g.restore(Demo.backup(withKeys = true)); g.auth.later() }
     }
     @After fun down() = server.close()
     private fun wait(what: String, ok: suspend () -> Boolean) = runBlocking { try { withTimeout(15_000) { while (!ok()) delay(20) } } catch (e: kotlinx.coroutines.TimeoutCancellationException) { fail("Waited too long: $what") } }
@@ -99,17 +101,99 @@ class AppTest {
 
     @Test fun `a backup comes back whole`() = runBlocking {
         val a = g.repo.snapshot(true); val text = NookJson.encodeToString(Backup.serializer(), a); val b = Backup.parse(text, g.files)
-        assertEquals(a.people.map { it.id }.toSet(), b.people.map { it.id }.toSet()); assertEquals(a.messages.map { it.id to it.text }.toSet(), b.messages.map { it.id to it.text }.toSet()); assertEquals(a.memories.size, b.memories.size); assertEquals("test-gemini", b.keys!!.gemini)
-        g.eraseAll(); assertTrue(g.repo.people.value.isEmpty()); g.restore(b); assertEquals(a.people.size, g.repo.people.value.size); assertEquals(a.messages.size, g.repo.snapshot(false).messages.size); assertNull(g.repo.snapshot(false).keys)
+        val w = a.worlds.single(); val v = b.worlds.single()
+        assertEquals(w.people.map { it.id }.toSet(), v.people.map { it.id }.toSet()); assertEquals(w.messages.map { it.id to it.text }.toSet(), v.messages.map { it.id to it.text }.toSet()); assertEquals(w.memories.size, v.memories.size); assertEquals("test-gemini", b.keys!!.gemini)
+        g.eraseAll(); assertTrue(g.repo.people.value.isEmpty()); g.restore(b); g.auth.later(); assertEquals(w.people.size, g.repo.people.value.size); assertEquals(a.messages, g.repo.snapshot(false).messages); assertNull(g.repo.snapshot(false).keys)
     }
 
     @Test fun `version 1 and 2 backups still open, other files don't`() {
         val v2 = """{"app":"nook","format":2,"state":{"v":2,"me":{"name":"Sam","username":"sam"},"friends":[{"id":"f1","persona":"chess","name":"Ann","username":"ann","xp":30,"deco":"arc","vault":{"facts":[{"t":"Likes tea."}]}}],"groups":[],"requests":[],"owned":["deco:arc"]},"messages":{"f1":[{"id":"a","from":"me","t":"hi","ts":1},{"id":"b","from":"f1","t":"hey","ts":2}]}}"""
-        val b = Backup.parse(v2, g.files); assertEquals("Ann", b.people.single().name); assertEquals(listOf(ME, "f1"), b.messages.map { it.sender }); assertEquals("facts", b.memories.single().kind); assertEquals("Sam", b.prefs.me.name)
+        val b = Backup.parse(v2, g.files); val w = b.worlds.single(); assertEquals("Ann", w.people.single().name); assertEquals(listOf(ME, "f1"), w.messages.map { it.sender }); assertEquals("facts", w.memories.single().kind); assertEquals("Sam", w.prefs.me.name)
         val v1 = """{"app":"nook","state":{"me":{"name":"Sam"},"friends":[{"id":"f1","persona":"femboy","name":"Bo","username":"bo"}]},"messages":{"f1":[{"from":"me","t":"yo","ts":1},{"from":"bot","t":"sup","ts":2}]}}"""
-        assertEquals("f1", Backup.parse(v1, g.files).messages.last().sender)
+        assertEquals("f1", Backup.parse(v1, g.files).worlds.single().messages.last().sender)
         for (bad in listOf("", "[]", "{}", """{"app":"other"}""", """{"app":"nook","format":99}""")) assertThrows(IllegalArgumentException::class.java) { Backup.parse(bad, g.files) }
     }
 
-    @Test fun `the automatic copy lands in Documents and can be found again`() = runBlocking { g.repo.editSettings { it.copy(autosave = true) }; val ok = g.backup.write(); assertTrue(g.repo.prefs.value.backupError, ok) }
+    @Test fun `the automatic copy lands in Documents and can be found again`() = runBlocking { g.repo.editDevice { it.copy(autosave = true) }; val ok = g.backup.write(); assertTrue(g.repo.device.value.backupError, ok) }
+
+    @Test fun `a version 3 backup opens and its old theme becomes Discord`() {
+        // Version 3.0 kept one world at the top of the file.
+        fun json(x: String) = NookJson.parseToJsonElement(x) as kotlinx.serialization.json.JsonObject
+        val world = json(NookJson.encodeToString(AccountData.serializer(), Demo.backup("slack").worlds.single()).replace("\"accountId\":\"\",", ""))
+        val v4 = kotlinx.serialization.json.JsonObject((world - "account") + json("""{"app":"nook","format":4,"version":"3.0.0","keys":{"gemini":"k"}}""")).toString()
+        val b = Backup.parse(v4, g.files); assertEquals(5, b.worlds.single().people.size); assertEquals("discord", b.worlds.single().prefs.settings.theme); assertEquals("k", b.keys!!.gemini); assertEquals(Demo.backup().messages, b.messages)
+    }
+
+    // ---------- accounts ----------
+    private fun fails(f: Field, block: suspend () -> Unit) { try { runBlocking { block() }; fail("Expected a problem with $f") } catch (e: AuthError) { assertEquals(f, e.field) } }
+    private suspend fun join(name: String, claim: Boolean = false) = g.auth.signUp(NewAccount("$name@example.com", name, name, "pass-$name-1", claim = claim))
+
+    @Test fun `the first account can take everything from before along`() = runBlocking {
+        val friends = g.repo.friends.size; val before = log("maya").size; join("ada", true)
+        assertEquals(friends, g.repo.friends.size); assertEquals(before, log("maya").size); assertEquals("ada", g.repo.me.name); assertEquals("eating toast", g.repo.me.custom); assertEquals("test-gemini", g.repo.keys.value.gemini); assertTrue("deco:arc" in g.repo.db.store().all(g.repo.session.value!!).map { it.item })
+        assertFalse(g.repo.unclaimed()); assertEquals(1, g.repo.lore().size)
+    }
+
+    @Test fun `every account has its own world`() = runBlocking {
+        join("ada", true); val ada = g.repo.session.value!!; val friends = g.repo.friends.size
+        join("bob"); assertTrue(g.repo.people.value.isEmpty()); assertTrue(g.repo.groups.value.isEmpty()); assertTrue(g.repo.lore().isEmpty()); assertTrue(g.repo.findAll("level").isEmpty()); wait("empty lists") { g.repo.lasts.value.isEmpty() && g.repo.owned.value.isEmpty() }
+        val bob = g.repo.session.value!!; val someone = g.social.forceRequest()
+        g.auth.switchTo(ada); assertEquals(friends, g.repo.friends.size); assertNull(g.repo.person(someone.id)); assertEquals(1, g.repo.findAll("level").size)
+        g.auth.switchTo(bob); assertNotNull(g.repo.person(someone.id)); assertEquals("bob", g.repo.me.name)
+    }
+
+    @Test fun `logging in needs the right password`() = runBlocking {
+        join("ada"); val id = g.repo.session.value!!; g.auth.logOut(); assertNull(g.repo.session.value)
+        fails(Field.PASSWORD) { g.auth.logIn("ada@example.com", "nope-nope") }; fails(Field.EMAIL) { g.auth.logIn("who@example.com", "nope-nope") }; fails(Field.EMAIL) { g.auth.logIn("ada", "x") }; fails(Field.PASSWORD) { g.auth.switchTo(id) }
+        g.auth.logIn(" Ada@Example.com ", "pass-ada-1"); assertEquals(id, g.repo.session.value)
+        fails(Field.OTHER) { g.auth.changePassword("wrong", "new-pass-22") }; g.auth.changePassword("pass-ada-1", "new-pass-22"); g.auth.logOut()
+        fails(Field.PASSWORD) { g.auth.logIn("ada@example.com", "pass-ada-1") }; g.auth.logIn("ada@example.com", "new-pass-22"); assertEquals(id, g.repo.session.value)
+    }
+
+    @Test fun `sign up explains what is wrong`() {
+        fails(Field.EMAIL) { g.auth.signUp(NewAccount("nope", "ada", "", "long-enough-1")) }; fails(Field.USERNAME) { g.auth.signUp(NewAccount("a@b.co", "Bad Name", "", "long-enough-1")) }; fails(Field.PASSWORD) { g.auth.signUp(NewAccount("a@b.co", "ada", "", "short")) }
+        runBlocking { join("ada") }; fails(Field.EMAIL) { g.auth.signUp(NewAccount("ADA@example.com", "ada2", "", "long-enough-1")) }; fails(Field.USERNAME) { g.auth.signUp(NewAccount("b@b.co", "ada", "", "long-enough-1")) }
+    }
+
+    @Test fun `passwords are only ever kept as a salted hash`() = runBlocking {
+        join("ada"); join("bob"); val all = g.repo.db.accounts().all(); assertEquals(2, all.map { it.salt }.toSet().size)
+        assertNotEquals(Passwords.hash("same", all[0].salt, 1000), Passwords.hash("same", all[1].salt, 1000))
+        val text = NookJson.encodeToString(Backup.serializer(), g.repo.snapshot(true)); assertTrue(all[0].hash in text); assertFalse("pass-ada-1" in text)
+    }
+
+    @Test fun `a backup brings accounts back with their passwords`() = runBlocking {
+        join("ada", true); val friends = g.repo.friends.size; join("bob"); val text = NookJson.encodeToString(Backup.serializer(), g.repo.snapshot(true)); g.eraseAll(); assertNull(g.repo.session.value)
+        g.restore(Backup.parse(text, g.files)); assertNull(g.repo.session.value); fails(Field.PASSWORD) { g.auth.logIn("ada@example.com", "guess-guess") }
+        g.auth.logIn("ada@example.com", "pass-ada-1"); assertEquals(friends, g.repo.friends.size); assertEquals("test-gemini", g.repo.keys.value.gemini); assertEquals(2, g.repo.db.accounts().all().size)
+    }
+
+    @Test fun `deleting an account leaves the others alone`() = runBlocking {
+        join("ada", true); val ada = g.repo.session.value!!; val friends = g.repo.friends.size; join("bob"); g.social.forceRequest(); val bob = g.repo.session.value!!
+        fails(Field.PASSWORD) { g.auth.delete("wrong") }; g.auth.delete("pass-bob-1"); assertNull(g.repo.session.value); assertEquals(0, g.repo.db.accounts().size(bob)); g.auth.switchTo(ada); assertEquals(friends, g.repo.friends.size)
+    }
+
+    @Test fun `keys can be shared or separate without losing one`() = runBlocking {
+        join("ada"); g.repo.shareKeys(false); g.repo.editKeys { it.copy(gemini = "adas") }; join("bob"); assertNotEquals("adas", g.repo.keys.value.gemini); g.repo.editKeys { it.copy(gemini = "bobs") }
+        g.auth.switchTo(g.repo.db.accounts().byEmail("ada@example.com")!!.id); assertEquals("adas", g.repo.keys.value.gemini); g.repo.shareKeys(true); g.auth.switchTo(g.repo.db.accounts().byEmail("bob@example.com")!!.id); assertEquals("adas", g.repo.keys.value.gemini)
+    }
+
+    // ---------- developer mode ----------
+    @Test fun `every developer trigger puts something in the chat`() = runBlocking {
+        try {
+            answer = "probably going home soon then ||| ok"; Dev.unlock(); Dev.edit { it.copy(speed = 0, awake = true) }
+            for (f in Force.entries) { val before = log("theo").firstOrNull()?.ts ?: 0; withTimeout(20_000) { g.engine.force("theo", f).join() }; assertTrue(f.name, log("theo").any { it.sender == "theo" && it.ts > before }); assertTrue(f.name, g.engine.live.value["theo"]?.typing.isNullOrEmpty()) }
+            assertTrue(log("theo").any { it.media?.type == Media.LINK }); assertTrue(log("theo").any { it.edited && it.was.isNotEmpty() }); assertTrue(Dev.state.value.calls.isNotEmpty()); assertFalse(Dev.state.value.calls.any { "test-gemini" in it.prompt })
+        } finally { Dev.reset() }
+        assertFalse(Dev.awake); assertEquals(1.0, Dev.pace, 0.0)
+    }
+
+    @Test fun `dots never outlive an answer that failed`() = runBlocking {
+        answer = ""; g.engine.send("theo", "you there"); wait("the error") { g.repo.editPerson("theo") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.engine.sweep(true); g.engine.live.value["theo"]?.error != null }
+        assertTrue(g.engine.live.value["theo"]!!.typing.isEmpty())
+    }
+
+    @Test fun `everyone in a group can answer and nobody keeps typing`() = runBlocking {
+        answer = """[{"who":"maya.exe","text":"no way"},{"who":"theo.exe","text":"way"},{"who":"rin.exe","text":"lol"}]"""; val n = log("gc").size; g.engine.send("gc", "did you see that"); wait("a group answer") { g.repo.editGroup("gc") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.engine.sweep(true); log("gc").size > n + 1 }
+        wait("no dots") { g.engine.live.value["gc"]?.typing.isNullOrEmpty() }
+    }
 }
