@@ -44,6 +44,7 @@ interface PeopleDao {
     @Query("SELECT * FROM people WHERE accountId = :account") suspend fun all(account: String): List<Person>
     @Upsert suspend fun put(p: Person)
     @Upsert suspend fun putAll(p: List<Person>)
+    @Query("SELECT COUNT(*) FROM people WHERE avatar = :url OR bannerUrl = :url") suspend fun withFile(url: String): Int
     @Query("DELETE FROM people WHERE id = :id") suspend fun delete(id: String)
     @Query("SELECT * FROM links WHERE accountId = :account") suspend fun links(account: String): List<Link>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun link(l: List<Link>)
@@ -73,6 +74,15 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatId = :chat AND sender = 'me' AND deleted = 0 AND ts < :before AND length(text) BETWEEN 18 AND 200 ORDER BY RANDOM() LIMIT 12") suspend fun old(chat: String, before: Long): List<Message>
     @Query("SELECT * FROM messages WHERE chatId = :chat AND media IS NOT NULL ORDER BY ts DESC LIMIT 60") fun media(chat: String): Flow<List<Message>>
     @Query("SELECT * FROM messages WHERE accountId = :account AND ts > :since AND deleted = 0 AND media LIKE '%\"type\":\"poll\"%'") suspend fun polls(account: String, since: Long): List<Message>
+    @Query("SELECT * FROM messages WHERE accountId = :account AND goneAt > 0 AND goneAt <= :now") suspend fun expired(account: String, now: Long): List<Message>
+    @Query("SELECT MIN(goneAt) FROM messages WHERE accountId = :account AND goneAt > 0") suspend fun nextGone(account: String): Long?
+    /** The time of what you got starts running when you read it. */
+    @Query("UPDATE messages SET goneAt = :now + lasts WHERE chatId = :chat AND lasts > 0 AND goneAt = 0 AND sender != 'me'") suspend fun startTimers(chat: String, now: Long): Int
+    /** Other accounts can't wait until somebody logs into them again. */
+    @Query("DELETE FROM messages WHERE accountId != :account AND goneAt > 0 AND goneAt <= :now") suspend fun dropGone(account: String, now: Long): Int
+    @Query("SELECT COUNT(*) FROM messages WHERE media LIKE '%' || :name || '%'") suspend fun withFile(name: String): Int
+    @Query("SELECT * FROM messages WHERE chatId = :chat AND deleted = 0 AND media LIKE '%\"type\":\"present\"%' ORDER BY ts DESC LIMIT 60") fun presents(chat: String): Flow<List<Message>>
+    @Query("SELECT * FROM messages WHERE accountId = :account AND sender != 'me' AND deleted = 0 AND media LIKE '%\"type\":\"present\"%' ORDER BY ts DESC LIMIT 60") fun myPresents(account: String): Flow<List<Message>>
     @Query("SELECT * FROM messages WHERE id = :id") fun watch(id: String): Flow<Message?>
     @Query("SELECT * FROM messages WHERE id = :id") suspend fun get(id: String): Message?
     @Query("SELECT * FROM messages WHERE accountId = :account ORDER BY ts") suspend fun all(account: String): List<Message>
@@ -117,6 +127,7 @@ interface StoryDao {
     @Query("SELECT * FROM stories WHERE id = :id") suspend fun get(id: String): Story?
     @Upsert suspend fun put(s: Story)
     @Upsert suspend fun putAll(s: List<Story>)
+    @Query("SELECT COUNT(*) FROM stories WHERE url = :url") suspend fun withFile(url: String): Int
     @Query("DELETE FROM stories WHERE id = :id") suspend fun delete(id: String)
     @Query("DELETE FROM stories WHERE author = :id") suspend fun clear(id: String)
     @Query("DELETE FROM stories WHERE accountId = :account AND ts < :before") suspend fun dropOld(account: String, before: Long): Int
@@ -187,7 +198,16 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [Person::class, Group::class, Message::class, Memory::class, Plan::class, Lore::class, Link::class, Owned::class, Account::class, Story::class], version = 3)
+/** Version 4 has message effects and messages that disappear. */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(connection: SQLiteConnection) {
+        for (t in listOf("people", "groups")) connection.execSQL("ALTER TABLE `$t` ADD COLUMN `timer` INTEGER NOT NULL DEFAULT 0")
+        connection.execSQL("ALTER TABLE `messages` ADD COLUMN `effect` TEXT NOT NULL DEFAULT ''")
+        for (c in listOf("lasts", "goneAt")) connection.execSQL("ALTER TABLE `messages` ADD COLUMN `$c` INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+@Database(entities = [Person::class, Group::class, Message::class, Memory::class, Plan::class, Lore::class, Link::class, Owned::class, Account::class, Story::class], version = 4)
 @TypeConverters(Converters::class)
 abstract class NookDatabase : RoomDatabase() {
     abstract fun people(): PeopleDao
@@ -201,6 +221,6 @@ abstract class NookDatabase : RoomDatabase() {
     companion object {
         fun open(context: Context, inMemory: Boolean = false): NookDatabase =
             (if (inMemory) Room.inMemoryDatabaseBuilder(context, NookDatabase::class.java).allowMainThreadQueries()
-            else Room.databaseBuilder(context, NookDatabase::class.java, "nook.db")).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            else Room.databaseBuilder(context, NookDatabase::class.java, "nook.db")).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
     }
 }

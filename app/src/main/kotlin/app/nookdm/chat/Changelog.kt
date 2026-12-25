@@ -2,6 +2,16 @@ package app.nookdm.chat
 
 /** What's New. Opens once after every update, so each versionName in app/build.gradle.kts needs an entry here. */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "3.6.0" to listOf(
+        "Discord: super reactions. Hold a message, turn on Super Reaction and pick an emoji. Friends send them too",
+        "Signal: disappearing messages. Set a time in a friend's profile or in the group info",
+        "Signal: view-once photos. Attach a photo and tap the 1 on it. Friends can send them if you have a photo key",
+        "Telegram: hold the send button to add an effect to your message",
+        "Telegram: send 🎲 🎯 🏀 ⚽ 🎳 or 🎰 on its own to play. Friends throw back",
+        "Telegram: small gifts with a message, which stay on the profile",
+        "Telegram: friends can send round video messages if you have a Pexels key. Tap one to hear them",
+        "Developer Mode can make a friend do each of these, in the theme that has it",
+    ),
     "3.5.0" to listOf(
         "Friends have lives of their own: storylines that go on for weeks, trips, birthdays, sick days and weather",
         "They start typing, think better of it and send nvm. They bring up old messages, remember things wrong and tease you about your habits",

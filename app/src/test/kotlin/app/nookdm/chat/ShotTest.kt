@@ -18,6 +18,7 @@ import app.nookdm.chat.engine.Live
 import app.nookdm.chat.ui.NookRoot
 import app.nookdm.chat.ui.Sheet
 import app.nookdm.chat.ui.Ui
+import app.nookdm.chat.ui.react
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -61,7 +62,7 @@ abstract class Shots(private val theme: String) {
         start()
         go { closeAll() }; shot("1home"); go { open("maya") }; shot("2chat"); go { back(); open("gc") }; shot("3group"); go { back(); profile("maya") }; shot("4profile"); go { home(); go(Ui.YOU) }; shot("5settings"); go { go(Ui.STORE) }; shot("6store")
         go { home(); open("gc") }; dots("gc", "maya", "theo"); shot("3typing"); dots("gc"); go { home() }; runBlocking { graph.banners.emit(Banner("maya", graph.repo.friend("maya"), "Maya", "ok watch this")) }; shot("3banner"); go { home(); open("maya", "m2") }; shot("2jump"); go { home() }
-        news(); more()
+        news(); extras(); more()
     }
     /** Pretends the voice note is half way, without asking Gemini. */
     @Suppress("UNCHECKED_CAST") private fun playing(p: Playing? = Playing("m8", Playback.PLAYING, 5200, 11_000)) {
@@ -88,6 +89,29 @@ abstract class Shots(private val theme: String) {
         runBlocking { graph.repo.addMessage(Message("q1", "theo", "theo", "same", now, reply = Reply(Story.REF + "s4", ME, "finally weekend"))) }; shot("n8quote"); go { home() }
     }
     open fun more() {}
+    /** What only this theme has. */
+    private fun extras() {
+        val now = System.currentTimeMillis(); var n = 0
+        fun put(who: String, text: String = "", media: Media? = null, more: Message.() -> Message = { this }) = runBlocking { n++; graph.repo.addMessage(Message("x$n", "theo", who, text, now - 60_000 + n * 1000, media).more()) }
+        when (theme) {
+            "discord" -> {
+                put(ME, "i passed") { copy(reactions = listOf(Reaction("🔥", listOf("theo", ME), listOf("theo")), Reaction("👍", listOf("theo")))) }
+                go { open("theo") }; shot("x1super"); go { fly("🔥", androidx.compose.ui.geometry.Offset(400f, 1100f)) }; captureScreenRoboImage("build/shots/$theme-x2burst.png"); settle(2000); go { react("x1", "💀", true) }; shot("x3react")
+            }
+            "signal" -> {
+                runBlocking { graph.engine.setTimer("theo", 7 * DAY).join() }
+                put("theo", "did you see the thing i sent") { copy(lasts = DAY, goneAt = now + DAY / 2) }; put(ME, "not yet") { copy(lasts = DAY, goneAt = now + DAY / 5) }; put("theo", "", Media(Media.IMAGE, "https://images.pexels.com/x.jpg", "cold coffee", once = Media.SEALED)); put("theo", "", Media(Media.IMAGE, title = "cold coffee", once = Media.OPENED)); put(ME, "", Media(Media.IMAGE, "https://images.pexels.com/x.jpg", once = Media.SEALED))
+                go { open("theo") }; shot("x1chat"); go { show(Sheet.Timer("theo")) }; shot("x2timer"); go { closeAll(); profile("theo") }; shot("x3profile")
+            }
+            else -> {
+                put(ME, "", Media(Media.DICE, title = "🎲", w = 5)); put("theo", "", Media(Media.DICE, title = "🎯", w = 6)); put(ME, "", Media(Media.DICE, title = "🏀", w = 5)); put("theo", "", Media(Media.DICE, title = "🎳", w = 4)); go { open("theo") }; shot("x1dice")
+                put(ME, "", Media(Media.DICE, title = "⚽", w = 5)); put("theo", "", Media(Media.DICE, title = "🎰", w = 64)); put("theo", "", Media(Media.PRESENT, title = "bear", by = "so you sleep better")); put(ME, "happy birthday") { copy(effect = "🎉") }; go { open("theo", "x7") }; shot("x2gift")
+                put("theo", "", Media(Media.ROUND, "https://videos.pexels.com/x.mp4", "okay so um look at this", w = 7, credit = "Video by Ann on Pexels")); put(ME, "", Media(Media.PRESENT, title = "rocket")); go { open("theo", "x10") }; shot("x3round")
+                go { fly("❤️") }; repeat(9) { rule.mainClock.advanceTimeBy(100) }; captureScreenRoboImage("build/shots/$theme-x4effect.png"); settle(3500); go { show(Sheet.Presents("theo")) }; shot("x5presents"); go { closeAll(); profile("theo") }; shot("x6profile")
+            }
+        }
+        go { closeAll(); home() }
+    }
     /** Puts dots in a chat without asking Gemini. */
     @Suppress("UNCHECKED_CAST") private fun dots(id: String, vararg who: String) { val f = graph.engine.javaClass.getDeclaredField("_live").apply { isAccessible = true }.get(graph.engine) as MutableStateFlow<Map<String, Live>>; f.value = if (who.isEmpty()) emptyMap() else mapOf(id to Live(who.toList())) }
     /** The screens you see without an account. */

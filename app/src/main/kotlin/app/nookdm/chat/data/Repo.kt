@@ -206,6 +206,19 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
         if (new != old) { db.messages().put(new); changed() }
     }
 
+    // ---------- messages that disappear ----------
+    /** Takes away everything whose time is up and says what it was. */
+    suspend fun dropExpired(now: Long): List<Message> {
+        val due = db.messages().expired(account, now)
+        for (m in due) db.messages().delete(m.id)
+        if (db.messages().dropGone(account, now) + due.size > 0) changed()
+        return due
+    }
+    suspend fun nextGone(): Long? = db.messages().nextGone(account)
+    suspend fun startTimers(chat: String, now: Long): Boolean = (db.messages().startTimers(chat, now) > 0).also { if (it) changed() }
+    /** Whether anything still shows the stored photo [url]. */
+    suspend fun uses(url: String): Boolean = db.messages().withFile(url) > 0 || db.accounts().all().any { it.avatar == url } || me.avatar == url || me.bannerUrl == url || db.stories().withFile(url) > 0 || db.people().withFile(url) > 0
+
     suspend fun deleteMessage(id: String) { db.messages().delete(id); changed() }
 
     suspend fun addStory(s: Story) = lock.withLock { db.stories().put(s.copy(accountId = account)); changed() }

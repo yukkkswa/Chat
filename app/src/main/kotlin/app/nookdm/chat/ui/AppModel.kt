@@ -40,6 +40,7 @@ import app.nookdm.chat.engine.Case
 import app.nookdm.chat.engine.Catalog
 import app.nookdm.chat.engine.Item
 import app.nookdm.chat.engine.Life
+import app.nookdm.chat.engine.onceIn
 import app.nookdm.chat.engine.Live
 import app.nookdm.chat.engine.Presence
 import app.nookdm.chat.engine.STATUS_NAME
@@ -119,7 +120,10 @@ class AppModel(val graph: Graph) : ViewModel() {
 /** Sheets, dialogs and menus. They stack, and Back closes the top one. */
 sealed interface Sheet {
     data class MessageMenu(val message: Message, val onReply: () -> Unit) : Sheet
-    data class MoreEmoji(val message: String) : Sheet
+    data class MoreEmoji(val message: String, val burst: Boolean = false) : Sheet
+    data class Timer(val chat: String) : Sheet
+    data class Presents(val friend: String) : Sheet
+    data class Once(val message: Message) : Sheet
     data class Pins(val chat: String) : Sheet
     data class GroupEdit(val id: String) : Sheet
     data class GroupInfo(val id: String) : Sheet
@@ -163,6 +167,12 @@ class Ui(val model: AppModel, private val nav: NavHostController, val scope: Cor
     var lifted by mutableStateOf(false)
     var searching by mutableStateOf(false)
     val sheets = mutableStateListOf<Sheet>()
+    /** Emoji that are in the air right now. */
+    val flights = mutableStateListOf<Flight>()
+    private val played = HashSet<String>()
+    /** True the first time something asks, so nothing plays twice while the app is open. */
+    fun first(what: String) = played.add(what)
+    fun fly(emoji: String, at: androidx.compose.ui.geometry.Offset? = null) { if (graph.repo.settings.motion && emoji.isNotEmpty() && flights.size < 3) flights += Flight(emoji, at) }
     /** Scrolls the open chat to a message. */
     var jumpTo: ((String) -> Unit)? = null
     var toast by mutableStateOf("")
@@ -225,6 +235,10 @@ class ChatModel(private val graph: Graph, val id: String) : ViewModel() {
     var draft by mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
     var reply by mutableStateOf<Reply?>(null)
     var attached by mutableStateOf<Media?>(null)
+    /** The photo that is attached can be looked at one time only. */
+    var once by mutableStateOf(false)
+    /** The effect the next message comes with. */
+    var effect by mutableStateOf("")
     var picker by mutableStateOf("")
     var finding by mutableStateOf(false); private set
     var hits by mutableStateOf<List<Message>>(emptyList()); private set
@@ -254,12 +268,12 @@ class ChatModel(private val graph: Graph, val id: String) : ViewModel() {
 
     fun send(media: Media? = null, text: String? = null) {
         val t = (text ?: if (media == null) draft.text else "").trim()
-        val with = media ?: if (text == null) attached else null
+        val with = media ?: if (text == null) attached?.let { if (once && onceIn(repo.settings.theme) && it.type == Media.IMAGE) it.copy(once = Media.SEALED) else it } else null
         if (t.isEmpty() && with == null) return
-        graph.engine.send(id, t, with, reply)
+        graph.engine.send(id, t, with, reply, if (media == null && text == null) effect else "")
         reply = null
         caughtUp()
-        if (media == null && text == null) { draft = androidx.compose.ui.text.input.TextFieldValue(""); attached = null }
+        if (media == null && text == null) { draft = androidx.compose.ui.text.input.TextFieldValue(""); attached = null; once = false; effect = "" }
     }
 
     fun insert(emoji: String) {
@@ -291,8 +305,8 @@ class ChatModel(private val graph: Graph, val id: String) : ViewModel() {
 fun like(q: String) = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 // ---------- things several screens do ----------
-fun Ui.react(message: String, emoji: String) = model.run {
-    graph.engine.react(message, emoji, ME)
+fun Ui.react(message: String, emoji: String, burst: Boolean = false) = model.run {
+    graph.engine.react(message, emoji, ME, burst)
     graph.sound("react")
     graph.repo.editPrefs(quiet = true) { it.copy(recentEmoji = (listOf(emoji) + it.recentEmoji).distinct().take(32)) }
 }

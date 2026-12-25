@@ -85,11 +85,13 @@ fun DevPage() {
     if (f != null) {
         Label("One friend")
         Pad { Pick("Who", f.shown) { x.friends.map { p -> Option(if (p.id == f.id) Ic.check else Ic.face, p.shown) { who = p.id } } } }
-        Chips { for (e in Force.entries) Chip(e.label) { if (f.blocked) u.say("${f.shown} is blocked")
+        Chips { for (e in Force.entries.filter { it.theme.isEmpty() || it.theme == x.settings.theme }) Chip(e.label) { if (f.blocked) u.say("${f.shown} is blocked")
             else if (e == Force.STORY) act { if (g.stories.force(f.id)) "${f.shown} posted a story" else "Discord has no stories. Try this in Signal or Telegram" }
             else if (e == Force.LOOK) act { g.social.forceLook(f.id) }
             else if (e == Force.POLL && x.settings.theme != "discord" && x.groups.values.none { f.id in it.members }) u.say("In this theme polls need a group with ${f.shown} in it")
             else if (e == Force.SIDE && x.groups.values.none { f.id in it.members }) u.say("This needs a group with ${f.shown} in it")
+            else if (e == Force.ONCE && !g.photos.ready) u.say("This needs a Pexels or Unsplash key in Settings")
+            else if (e == Force.ROUND && !g.photos.films) u.say("This needs a Pexels key in Settings")
             else { g.engine.force(f.id, e); u.say("${f.shown}: ${e.label}") } } }
         Pad { Txt("What's going on in their life. Tap again to end it.", size = 13.5f, color = s.muted) }
         Chips { for (e in Scene.entries) Chip(e.label, e in d.scenes[f.id].orEmpty()) { if (e == Scene.FEUD && x.mutuals(f).isEmpty()) u.say("${f.shown} doesn't know any of your other friends yet") else Dev.toggle(f.id, e) } }

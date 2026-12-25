@@ -78,7 +78,9 @@ import app.nookdm.chat.engine.Presence
 import app.nookdm.chat.engine.STORY_THEMES
 import app.nookdm.chat.engine.World
 import app.nookdm.chat.engine.voiceFor
+import app.nookdm.chat.engine.playIn
 import app.nookdm.chat.engine.role
+import app.nookdm.chat.engine.timerName
 import app.nookdm.chat.engine.span
 import app.nookdm.chat.engine.tier
 import app.nookdm.chat.engine.typingNote
@@ -100,7 +102,7 @@ private fun bits(id: String): Bits? {
     val person = p as? Person; val friend = x.friend(id); val pr = person?.let { x.presence(it) }
     val acts = when {
         person == null -> listOf(Act(Ic.edit, "Edit") { u.show(Sheet.EditMe) }, Act(Ic.shop, "Store") { u.go(Ui.STORE) }, Act(Ic.smile, "Status") { u.page("status") })
-        friend != null -> listOf(Act(Ic.msg, "Message") { u.open(id) }, Act(if (friend.muted) Ic.bell else Ic.mute, if (friend.muted) "Unmute" else "Mute") { u.toggleMute(friend) }, Act(Ic.gift, "Gift") { u.giftFor = id; u.go(Ui.STORE); u.say("Pick something for ${friend.shown}") })
+        friend != null -> listOf(Act(Ic.msg, "Message") { u.open(id) }, Act(if (friend.muted) Ic.bell else Ic.mute, if (friend.muted) "Unmute" else "Mute") { u.toggleMute(friend) }, Act(Ic.gift, "Gift") { if (playIn(x.settings.theme)) u.show(Sheet.Presents(id)) else { u.giftFor = id; u.go(Ui.STORE); u.say("Pick something for ${friend.shown}") } })
         person.relation == Relation.OUTGOING -> listOf(Act(Ic.x, "Cancel request") { u.back(); u.drop(person) })
         else -> listOf(Act(Ic.check, "Accept") { u.back(); u.accept(person) }, Act(Ic.x, "Ignore") { u.back(); u.drop(person) })
     }
@@ -265,19 +267,21 @@ private fun TelegramProfile(b: Bits) {
         if (b.p.bio.isNotEmpty()) Row2(b.p.bio, "Bio", true); Row2("@${b.p.username}", "Username"); if (b.p.pronouns.isNotEmpty()) Row2(b.p.pronouns, "Pronouns"); if (b.friend != null && Own.showsBirthday(b.friend)) Row2(Clock.date(Own.birthday(b.friend)), if (Own.birthdayIn(b.friend, x.now) == 0) "Birthday today" else "Birthday"); if (b.person != null) Row2(Clock.theirs(b.person, x.now), "Local time")
         Badges(b.p.badges)
     }
+    if (b.person == null || b.friend != null) PresentShelf(b.id) { Part("Gifts", content = it) }
     NowPart(b); MediaPart(b); PeoplePart(b); SincePart(b); ManagePart(b)
 }
 
 @Composable
 private fun SignalProfile(b: Bits) {
-    val s = skin
+    val s = skin; val u = ui
     Box(Modifier.fillMaxWidth()) {
         if (b.p.banner.isNotEmpty() || b.p.bannerUrl.isNotEmpty()) BannerOf(b.p, Modifier.fillMaxWidth().height(126.dp))
-        Row(Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) { val u = ui; IconBtn(Ic.back, "Back", tint = s.bright, box = 48.dp) { u.back() } }
+        Row(Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) { IconBtn(Ic.back, "Back", tint = s.bright, box = 48.dp) { u.back() } }
     }
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(3.dp), Alignment.CenterHorizontally) { Avatar(b.p, 88.dp, animate = true); Spacer(Modifier.height(9.dp)); Row(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Name(b.p, Modifier.weight(1f, false), size = 24f, weight = FontWeight.Normal); if (b.person != null) Icon(Ic.next, null, Modifier.size(16.dp), s.muted) }; Under(b, TextAlign.Center); if (b.line.isNotEmpty()) Txt(b.line, size = 14.5f, color = s.soft, align = TextAlign.Center); Badges(b.p.badges, Modifier.padding(top = 5.dp)) }
     Row(Modifier.fillMaxWidth().padding(vertical = 19.dp), Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally)) { for (a in b.actions) Column(Modifier.width(66.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) { Box(Modifier.size(width = 60.dp, height = 46.dp).clip(RoundedCornerShape(23.dp)).background(s.input).clickable(onClickLabel = a.label, onClick = a.go), Alignment.Center) { Icon(a.icon, a.label, Modifier.size(23.dp), s.bright) }; Txt(a.label, size = 12.5f, color = s.soft, lines = 1) } }
     Inset(); if (b.p.bio.isNotEmpty()) Part { Txt(b.p.bio, size = 16f, rich = true) }
+    if (b.friend != null) Item(Ic.clock, "Disappearing messages", timerName(b.friend.timer), onClick = { u.show(Sheet.Timer(b.id)) })
     Item(Ic.lock, "Saved on this phone", "Not end-to-end encrypted. Gemini reads messages to answer them.")
     NowPart(b); MediaPart(b); TimePart(b); Inset(); PeoplePart(b); SincePart(b); Inset(); ManagePart(b)
 }

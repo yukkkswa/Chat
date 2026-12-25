@@ -48,7 +48,7 @@ class TextTest {
         assertNull(planFrom("do you have an exam tomorrow?", now)); assertNull(planFrom("the exam yesterday was awful", now))
     }
 
-    @Test fun `every version has notes and the newest one is this one`() { assertEquals(BuildConfig.VERSION_NAME, CHANGELOG.first().first); assertEquals("3.5.0", BuildConfig.VERSION_NAME); assertTrue(CHANGELOG.all { it.second.isNotEmpty() }) }
+    @Test fun `every version has notes and the newest one is this one`() { assertEquals(BuildConfig.VERSION_NAME, CHANGELOG.first().first); assertEquals("3.6.0", BuildConfig.VERSION_NAME); assertTrue(CHANGELOG.all { it.second.isNotEmpty() }) }
 
     @Test fun `presence follows the week and sleep`() {
         for (r in World.personas) { val p = Demo.person("x${r.id}", r.id, "X").copy(onlineUntil = 0); for (h in 0 until 168 step 3) { val t = now + h * 3_600_000L; val pr = Life.presence(p, t); assertTrue(pr.status in setOf("online", "idle", "dnd", "offline")); assertTrue(Life.mood(p, t) in 0.0..100.0); assertTrue(Life.energy(p, t) in 0..100) } }
@@ -64,5 +64,21 @@ class TextTest {
         val ids = listOf("maya", "theo", "rin"); val g = app.nookdm.chat.data.Group("gc", "gc", ids, "maya", now)
         fun line(vararg who: String) = app.nookdm.chat.ui.Snap(people = ids.associateWith { Demo.person(it, "chess", it) }, groups = mapOf("gc" to g), live = mapOf("gc" to Live(who.toList()))).typingLine(g)
         assertEquals("", line()); assertEquals("maya is typing...", line("maya")); assertEquals("maya and theo are typing...", line("maya", "theo")); assertEquals("Several people are typing...", line("maya", "theo", "rin"))
+    }
+
+    @Test fun `tags for effects, photos and videos are read and taken out`() {
+        val r = parseReply(maya, "[EFFECT:❤️] i got the job [PHOTO: wet street] [VIDEO: okay so um look | dog park]", null, now)
+        assertEquals("❤️", r.effect); assertEquals("wet street", r.photo); assertEquals("dog park", r.video!!.second); assertTrue("look" in r.video!!.first); assertTrue(r.bubbles.single().let { "job" in it && "[" !in it })
+        assertEquals("", parseReply(maya, "[EFFECT:🦷] ok", null, now).effect)
+    }
+
+    @Test fun `games and timers say what they mean`() {
+        assertEquals("🎲", diceOf(" 🎲 ")); assertEquals("", diceOf("🎲🎲")); assertEquals("", diceOf("ok 🎲")); assertEquals(listOf(3, 3, 3), reels(64)); assertEquals(listOf(0, 0, 0), reels(1)); assertTrue("777" in outcome("🎰", 64))
+        for (e in DICE) for (n in 1..sides(e)) assertTrue(outcome(e, n).isNotEmpty())
+        assertEquals(listOf("4 weeks", "1 week", "1 day", "8 hours", "1 hour", "5 minutes", "30 seconds"), TIMERS.map(::timerName)); assertEquals(listOf("4w", "1w", "1d", "8h", "1h", "5m", "30s"), TIMERS.map(::timerShort))
+    }
+
+    @Test fun `clips only come from Pexels`() {
+        assertTrue(app.nookdm.chat.net.okFilm("https://videos.pexels.com/a.mp4")); for (u in listOf("http://videos.pexels.com/a.mp4", "https://evilpexels.com/a.mp4", "https://pexels.com@evil.example/a.mp4", "https://evil.example/pexels.com")) assertFalse(u, app.nookdm.chat.net.okFilm(u))
     }
 }

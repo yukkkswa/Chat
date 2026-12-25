@@ -122,6 +122,19 @@ import app.nookdm.chat.data.Group
 import app.nookdm.chat.data.ME
 import app.nookdm.chat.data.MINUTE
 import app.nookdm.chat.data.Media
+import app.nookdm.chat.engine.EFFECTS
+import app.nookdm.chat.engine.burstsIn
+import app.nookdm.chat.engine.effectsIn
+import app.nookdm.chat.engine.onceIn
+import app.nookdm.chat.engine.playIn
+import app.nookdm.chat.engine.timerShort
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.Role
 import app.nookdm.chat.data.Message
 import app.nookdm.chat.data.Person
 import app.nookdm.chat.data.SYS
@@ -330,7 +343,7 @@ private fun Header(c: Chat, vm: ChatModel, pins: Boolean) {
             Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) { ChatTitle(c, Modifier.weight(1f, false), if (s.flat) 16f else 17f, if (s.flat) FontWeight.SemiBold else FontWeight.Medium); if (s.flat) Icon(Ic.next, null, Modifier.size(13.dp), s.bright) }
                 // Signal has a lock here. Nook's version of that is where the chat is kept.
-                if (!s.flat) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { if (!typing) Icon(Ic.lock, null, Modifier.size(11.dp), s.muted); Txt(if (typing) sub else "Saved on this phone", size = 12.5f, color = s.muted, lines = 1) }
+                if (!s.flat) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { if (!typing) Icon(Ic.lock, null, Modifier.size(11.dp), s.muted); Txt(if (typing) sub else "Saved on this phone", size = 12.5f, color = s.muted, lines = 1); if (!typing && c.timer > 0) { Icon(Ic.clock, "Disappearing messages", Modifier.padding(start = 4.dp).size(12.dp), s.muted); Txt(timerShort(c.timer), size = 12.5f, color = s.muted, lines = 1) } }
                 else if (sub.isNotEmpty()) Txt(sub, size = 12f, color = if (typing) s.bright else s.muted, lines = 1)
             }
         }
@@ -387,7 +400,7 @@ private fun ChatStart(c: Chat) {
 
 @Composable
 private fun SystemLine(m: Message) {
-    val s = skin; val icon = if ("pinned" in m.text) Ic.pin else Ic.users
+    val s = skin; val icon = if ("pinned" in m.text) Ic.pin else if ("disappearing message" in m.text) Ic.clock else Ic.users
     if (s.id == "telegram") Box(Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 5.dp), Alignment.Center) { Txt(m.text, Modifier.background(PILL, CircleShape).padding(horizontal = 11.dp, vertical = 4.dp), 13f, Color.White, FontWeight.Medium, align = TextAlign.Center) }
     else Row(Modifier.fillMaxWidth().padding(horizontal = if (s.flat) 22.dp else 30.dp, vertical = 7.dp), Arrangement.spacedBy(if (s.flat) 22.dp else 7.dp, if (s.flat) Alignment.Start else Alignment.CenterHorizontally), Alignment.CenterVertically) { Icon(icon, null, Modifier.size(15.dp), s.muted); Txt(m.text, Modifier.weight(1f, false), if (s.flat) 14f else 13.5f, s.muted, align = if (s.flat) null else TextAlign.Center) }
 }
@@ -488,8 +501,12 @@ private fun MessageRow(m: Message, c: Chat, first: Boolean, last: Boolean, flash
     val reply = { if (!m.deleted) vm.answer(m) }
     val hold = Modifier.combinedClickable(remember { MutableInteractionSource() }, null, onLongClickLabel = "Message options", onLongClick = { if (!m.deleted) { u.buzz(12); u.show(Sheet.MessageMenu(m, reply)) } }) {}
     Box(Modifier.drawBehind { if (glow.value > 0) drawRect(s.accent.copy(alpha = .28f * glow.value)) }) {
-        SwipeToReply(!m.deleted, reply) { if (s.flat) FlatMessage(m, c, sender, first, compact, hold) else BubbleMessage(m, c, first, last, compact, hold) }
+        // Telegram shows a gift in the middle, like the other things that happen in a chat.
+        if (s.id == "telegram" && !m.deleted && m.media?.type == Media.PRESENT) Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) { PresentCard(m, m.media, c); Reactions(m) }
+        else SwipeToReply(!m.deleted, reply) { if (s.flat) FlatMessage(m, c, sender, first, compact, hold) else BubbleMessage(m, c, first, last, compact, hold) }
     }
+    // An effect plays when its message arrives, or when you see it for the first time.
+    if (m.effect.isNotEmpty() && !m.deleted) LaunchedEffect(m.id) { if ((x.now - m.ts < 15_000 || !m.mine && vm.missedAt in 1..m.ts) && System.currentTimeMillis() - m.ts < (if (m.mine) 5000 else 2 * 86_400_000) && u.first("fx${m.id}")) { delay(250); u.fly(m.effect) } }
 }
 
 @Composable
@@ -523,7 +540,8 @@ private fun BubbleMessage(m: Message, c: Chat, first: Boolean, last: Boolean, co
     val s = skin; val u = ui; val x = snap; val mine = m.mine; val group = c is Group; val signal = s.id == "signal"
     val sticker = m.media?.type == Media.STICKER
     val big = m.media == null && !m.deleted && remember(m.text) { Emoji.onlyCount(m.text) in 1..8 }
-    val bare = sticker || big
+    val loose = !m.deleted && m.media?.type in setOf(Media.DICE, Media.ROUND)
+    val bare = sticker || big || loose
     val pic = m.isPicture && !sticker
     val bg = if (mine) s.me else s.them
     val fg = if (mine) s.onMe else s.onThem
@@ -544,7 +562,9 @@ private fun BubbleMessage(m: Message, c: Chat, first: Boolean, last: Boolean, co
                 val stamp: @Composable () -> Unit = {
                     val tone = if (bare) s.muted else if (mine) Color.White.copy(alpha = if (signal) .8f else .62f) else s.muted
                     // Signal prints the time once, under the last message of a run.
-                    if (!signal || last || m.edited || m.pinned) Row(Modifier.padding(end = if (pic) 5.dp else 0.dp), Arrangement.spacedBy(3.5.dp), Alignment.CenterVertically) {
+                    if (!signal || last || m.edited || m.pinned || m.lasts > 0) Row(Modifier.padding(end = if (pic) 5.dp else 0.dp), Arrangement.spacedBy(3.5.dp), Alignment.CenterVertically) {
+                        if (m.effect.isNotEmpty()) Twemoji(m.effect, Modifier.size(13.dp).clickable(onClickLabel = "Play the effect again") { u.fly(m.effect) })
+                        if (m.lasts > 0) TimeLeft(m, tone)
                         if (m.pinned) Icon(Ic.pin, "Pinned", Modifier.size(11.dp), tone)
                         if (m.edited) Text(if (signal) "Edited" else "edited", Modifier.alignByBaseline(), color = tone.copy(alpha = tone.alpha * .72f), fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, style = TextStyle(fontFamily = s.font))
                         Text(Clock.time(m.ts), Modifier.alignByBaseline(), color = tone, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, style = TextStyle(fontFamily = s.font))
@@ -593,7 +613,7 @@ private fun Body(m: Message, c: Chat, color: Color) {
     val med = m.media
     val fg = if (color == Color.Unspecified) skin.text else color
     if (med != null && !m.deleted) Box(Modifier.padding(vertical = if (skin.flat) 4.dp else 0.dp)) {
-        when (med.type) { Media.VOICE -> Voice(m, med, fg); Media.GIFT -> Gift(med, c, fg); Media.MUSIC -> Music(m, med, c, fg); Media.LINK -> LinkCard(m, med, fg); Media.POLL -> PollCard(m, med, fg); else -> Picture(med) }
+        when (med.type) { Media.VOICE -> Voice(m, med, fg); Media.GIFT -> Gift(med, c, fg); Media.MUSIC -> Music(m, med, c, fg); Media.LINK -> LinkCard(m, med, fg); Media.POLL -> PollCard(m, med, fg); Media.DICE -> Dice(m, med); Media.PRESENT -> PresentCard(m, med, c); Media.ROUND -> RoundVideo(m, med); else -> if (med.once > 0) OnceRow(m, med, fg) else Picture(med) }
     }
     if (m.text.isNotEmpty() || m.deleted) MessageText(m, color)
 }
@@ -701,15 +721,27 @@ private fun Gift(med: Media, c: Chat, fg: Color) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Reactions(m: Message) {
-    if (m.reactions.isEmpty() || m.deleted) return
     val s = skin; val u = ui
+    // A super reaction bursts out of its chip when it is new. Only Discord has them, elsewhere they look like any other.
+    val spots = remember(m.id) { HashMap<String, Offset>() }; val supers = m.reactions.sumOf { it.burst.size }; var known by remember(m.id) { mutableIntStateOf(supers) }; var before by remember(m.id) { mutableStateOf(m.reactions) }
+    if (burstsIn(s.id)) LaunchedEffect(supers) { val old = before; before = m.reactions; if (supers > known) { delay(120); m.reactions.find { r -> r.burst.size > (old.find { it.emoji == r.emoji }?.burst?.size ?: 0) }?.let { r -> spots[r.emoji]?.let { u.fly(r.emoji, it) } } }; known = supers }
+    if (m.reactions.isEmpty() || m.deleted) return
     FlowRow(Modifier.padding(top = if (s.flat) 4.dp else 0.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp)) {
         for (r in m.reactions) {
             val me = ME in r.by; val shape = if (s.flat) RoundedCornerShape(8.dp) else CircleShape
-            Row(Modifier.clip(shape).then(if (s.flat) Modifier else Modifier.background(s.chat).padding(1.5.dp).clip(shape)).background(if (me) lerp(s.card, s.accent, if (s.flat) .25f else .55f) else if (s.id == "telegram") s.header else s.hover).border(1.dp, if (me && s.flat) s.accent else Color.Transparent, shape).clickable { u.react(m.id, r.emoji); u.buzz(8) }.semantics { contentDescription = "${r.emoji} ${r.by.size}" }.padding(horizontal = 7.dp, vertical = 4.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { Twemoji(r.emoji, 17.dp); if (r.by.size > 1 || s.flat) Txt("${r.by.size}", size = 13f, color = if (me) s.bright else s.soft, weight = FontWeight.SemiBold) }
+            val hot = r.burst.isNotEmpty() && burstsIn(s.id)
+            Row(Modifier.onGloballyPositioned { spots[r.emoji] = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) }.clip(shape).then(if (hot) Modifier.background(SUPER, alpha = .34f).border(1.5.dp, SUPER, shape) else Modifier).then(if (s.flat) Modifier else Modifier.background(s.chat).padding(1.5.dp).clip(shape)).background(if (hot) Color.Transparent else if (me) lerp(s.card, s.accent, if (s.flat) .25f else .55f) else if (s.id == "telegram") s.header else s.hover).border(1.dp, if (me && s.flat && !hot) s.accent else Color.Transparent, shape).clickable { u.react(m.id, r.emoji); u.buzz(8) }.semantics { contentDescription = "${r.emoji} ${r.by.size}" }.padding(horizontal = 7.dp, vertical = 4.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { if (hot) Glowing(r.emoji) else Twemoji(r.emoji, 17.dp); if (r.by.size > 1 || s.flat) Txt("${r.by.size}", size = 13f, color = if (me) s.bright else s.soft, weight = FontWeight.SemiBold) }
         }
         if (s.flat) Box(Modifier.clip(RoundedCornerShape(8.dp)).background(s.hover).clickable(onClickLabel = "Add a reaction") { u.show(Sheet.MoreEmoji(m.id)) }.padding(horizontal = 7.dp, vertical = 4.dp)) { Icon(Ic.smileFill, "Add a reaction", Modifier.size(17.dp), s.muted) }
     }
+}
+
+/** The emoji of a super reaction never sits quite still. */
+@Composable
+private fun Glowing(emoji: String) {
+    if (!LocalMotion.current) { Twemoji(emoji, 19.dp); return }
+    val t by rememberInfiniteTransition(label = "super").animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "super")
+    Twemoji(emoji, Modifier.size(19.dp).graphicsLayer { scaleX = .92f + t * .2f; scaleY = scaleX; rotationZ = (t - .5f) * 14 })
 }
 
 // ============================================================ writing
@@ -723,7 +755,9 @@ private fun Composer(c: Chat, vm: ChatModel, frost: Frost?) {
     LaunchedEffect(vm.reply) { if (vm.reply != null) { runCatching { field.requestFocus() }; keys?.show() } }
     val plus = { menu = !menu }
     val smile = { if (vm.picker.isNotEmpty()) { vm.picker = "" } else { focus.clearFocus(); vm.picker = if (x.keys.klipy.isBlank()) "emoji" else "gifs" } }
-    val send = { if (ready) { vm.send(); u.tick() } }
+    // Holding the button is how Telegram adds an effect. It works for words, not for pictures.
+    val fx = effectsIn(s.id, c is Group) && vm.attached == null; var effects by remember { mutableStateOf(false) }
+    val send = { if (ready) { if (!fx) vm.effect = ""; vm.send(); effects = false; u.tick() } }
     val hint = if (s.flat) "Message ${if (c is Group) "" else "@"}${c.title}" else "Message"
     val plusTurn by animateFloatAsState(if (menu) 45f else 0f, label = "plus")
 
@@ -732,14 +766,17 @@ private fun Composer(c: Chat, vm: ChatModel, frost: Frost?) {
         textStyle = TextStyle(s.bright, if (s.flat) 15.sp else 16.sp, fontFamily = s.font, lineHeight = 21.sp), cursorBrush = SolidColor(s.link), maxLines = 6, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
     ) { inner -> Box(Modifier.heightIn(min = height.dp).padding(vertical = ((height - 21) / 2).dp), Alignment.CenterStart) { if (vm.draft.text.isEmpty()) Txt(hint, size = if (s.flat) 15f else 16f, color = s.muted, lines = 1); inner() } }
     @Composable fun Smile(tint: Color = s.muted, icon: androidx.compose.ui.graphics.vector.ImageVector = Ic.smile, box: Int = 42) = IconBtn(if (vm.picker.isNotEmpty()) Ic.text else icon, if (vm.picker.isNotEmpty()) "Keyboard" else "GIFs, stickers and emoji", tint = tint, size = 23.dp, box = box.dp) { if (vm.picker.isNotEmpty()) { vm.picker = ""; runCatching { field.requestFocus() }; keys?.show() } else smile() }
-    @Composable fun Send(size: Int, icon: Int) = Box(Modifier.size(size.dp).clip(CircleShape).background(s.accent).clickable(onClickLabel = "Send", onClick = send), Alignment.Center) { Icon(s.send, "Send", Modifier.size(icon.dp), s.onAccent) }
+    @Composable fun Send(size: Int, icon: Int) = Box(Modifier.size(size.dp).clip(CircleShape).background(s.accent).combinedClickable(onClickLabel = "Send", onLongClickLabel = if (fx) "Add an effect" else null, onLongClick = if (fx) ({ u.buzz(12); effects = !effects }) else null, onClick = send), Alignment.Center) { Icon(s.send, "Send", Modifier.size(icon.dp), s.onAccent); if (vm.effect.isNotEmpty() && fx) Twemoji(vm.effect, Modifier.align(Alignment.BottomEnd).padding(3.dp).size(17.dp)) }
 
     Column(Modifier.fillMaxWidth().then(if (frost == null) Modifier.background(s.chat) else Modifier).then(if (vm.picker.isEmpty()) Modifier.navigationBarsPadding().imePadding() else Modifier.navigationBarsPadding())) {
         AnimatedVisibility(menu) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(9.dp)) {
-                for ((icon, label, go) in listOf(Triple(Ic.img, "Photo") { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Triple(Ic.link, "Image link") { u.show(Sheet.Link("Send a picture") { vm.attached = Media(Media.IMAGE, it) }) }, Triple(Ic.smile, "GIF or sticker") { focus.clearFocus(); vm.picker = "gifs" }) + if (pollsIn(s.id, c is Group)) listOf(Triple(Ic.poll, "Poll") { u.show(Sheet.NewPoll { vm.send(it); u.tick() }) }) else emptyList())
+                for ((icon, label, go) in listOf(Triple(Ic.img, "Photo") { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Triple(Ic.link, "Image link") { u.show(Sheet.Link("Send a picture") { vm.attached = Media(Media.IMAGE, it) }) }, Triple(Ic.smile, "GIF or sticker") { focus.clearFocus(); vm.picker = "gifs" }) + (if (pollsIn(s.id, c is Group)) listOf(Triple(Ic.poll, "Poll") { u.show(Sheet.NewPoll { vm.send(it); u.tick() }) }) else emptyList()) + (if (playIn(s.id) && c is Person) listOf(Triple(Ic.gift, "Gift") { u.show(Sheet.Presents(c.id)) }) else emptyList()))
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(s.card).clickable { menu = false; go() }.padding(vertical = 13.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) { Icon(icon, null, Modifier.size(23.dp), if (s.flat) s.bright else s.link); Txt(label, size = 13f, color = s.soft, weight = FontWeight.Medium, lines = 1) }
             }
+        }
+        AnimatedVisibility(effects && fx && ready, enter = fadeIn() + scaleIn(transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)), exit = fadeOut()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), Arrangement.End) { Row(Modifier.background(s.sheet, CircleShape).border(1.dp, s.hover, CircleShape).padding(horizontal = 6.dp, vertical = 4.dp)) { for (e in EFFECTS) Box(Modifier.size(43.dp).clip(CircleShape).background(if (vm.effect == e) s.link.copy(alpha = .3f) else Color.Transparent).clickable(onClickLabel = "Send with this effect") { vm.effect = if (vm.effect == e) "" else e; u.tick(); if (vm.effect.isNotEmpty()) effects = false }, Alignment.Center) { Twemoji(e, 28.dp) } } }
         }
         // What you're about to send with your text: the message you answer, and a picture.
         val extra: @Composable () -> Unit = {
@@ -752,7 +789,8 @@ private fun Composer(c: Chat, vm: ChatModel, frost: Frost?) {
                     IconBtn(Ic.x, "Cancel reply", size = 18.dp, tint = s.muted, box = 40.dp) { vm.reply = null }
                 }
             }
-            vm.attached?.let { a -> Box(Modifier.padding(12.dp)) { AsyncImage(picture(a.url), "Attached picture", Modifier.size(92.dp).clip(RoundedCornerShape(12.dp)).background(s.card), contentScale = ContentScale.Crop); IconBtn(Ic.x, "Remove picture", Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = .6f), CircleShape), Color.White, 15.dp, 28.dp) { vm.attached = null } } }
+            vm.attached?.let { a -> Box(Modifier.padding(12.dp)) { AsyncImage(picture(a.url), "Attached picture", Modifier.size(92.dp).clip(RoundedCornerShape(12.dp)).background(s.card), contentScale = ContentScale.Crop); IconBtn(Ic.x, "Remove picture", Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = .6f), CircleShape), Color.White, 15.dp, 28.dp) { vm.attached = null; vm.once = false }
+                if (onceIn(s.id) && a.type == Media.IMAGE) Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).clip(CircleShape).background(if (vm.once) s.accent else Color.Black.copy(alpha = .6f)).clickable(role = Role.Switch) { vm.once = !vm.once; u.tick(); if (vm.once) u.say("They can look at this photo once") }.semantics { contentDescription = "View once" }.padding(4.dp)) { OnceMark(vm.once, Color.White, 22.dp) } } }
         }
         when (s.id) {
             "signal" -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(9.dp), Alignment.Bottom) {

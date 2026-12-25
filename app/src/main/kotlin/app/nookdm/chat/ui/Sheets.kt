@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -50,6 +51,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import app.nookdm.chat.engine.burstsIn
+import app.nookdm.chat.engine.timerName
+import app.nookdm.chat.engine.timersIn
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -59,6 +67,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import app.nookdm.chat.CHANGELOG
 import app.nookdm.chat.data.Message
 import app.nookdm.chat.data.SYS
@@ -71,6 +80,13 @@ import kotlinx.coroutines.launch
 
 private val QUICK = listOf("❤️", "😂", "😭", "👍", "💀", "🔥")
 
+/**
+ * Android measures a dialog of its own default width twice, narrow and wide. An emoji at the end of a line then moves
+ * back and forth, and the dialog is laid out again in every frame for as long as it is open. So dialogs set their width.
+ */
+private val STEADY = DialogProperties(usePlatformDefaultWidth = false)
+private val OWN_WIDTH = Modifier.padding(horizontal = 30.dp)
+
 /** Draws every open sheet, the newest on top. */
 @Composable
 fun SheetHost() {
@@ -79,7 +95,10 @@ fun SheetHost() {
         val close = { u.close(sheet) }
         when (sheet) {
             is Sheet.MessageMenu -> Bottom(sheet) { MessageMenu(sheet, close) }
-            is Sheet.MoreEmoji -> Bottom(sheet, scroll = false) { EmojiPane(Modifier.fillMaxWidth().height(430.dp)) { u.react(sheet.message, it); u.closeAll() } }
+            is Sheet.MoreEmoji -> Bottom(sheet, scroll = false) { EmojiPane(Modifier.fillMaxWidth().height(430.dp)) { u.react(sheet.message, it, sheet.burst); u.closeAll() } }
+            is Sheet.Timer -> Bottom(sheet) { TimerSheet(sheet.chat, close) }
+            is Sheet.Presents -> Bottom(sheet) { PresentSheet(sheet.friend, close) }
+            is Sheet.Once -> OnceView(sheet.message, close)
             is Sheet.Pins -> Bottom(sheet, scroll = false) { Pins(sheet.chat) }
             is Sheet.GroupEdit -> Bottom(sheet, scroll = false) { GroupEdit(sheet.id, close) }
             is Sheet.GroupInfo -> Bottom(sheet) { GroupInfo(sheet.id, close) }
@@ -91,7 +110,7 @@ fun SheetHost() {
             is Sheet.Gift -> Bottom(sheet, scroll = false) { val friends = snap.friends; Title("Gift to a friend"); LazyColumn { items(friends, { it.id }) { f -> Row(Modifier.fillMaxWidth().clickable { u.giveTo(sheet.item, f.id) }.padding(horizontal = 18.dp, vertical = 9.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) { Avatar(f, 40.dp, deco = false, ring = skin.card); Column { Txt(f.shown, size = 16f, color = skin.bright, weight = FontWeight.SemiBold, lines = 1); Txt(f.username, size = 13.5f, color = skin.muted, lines = 1) } } } } }
             is Sheet.Link -> Bottom(sheet) { LinkSheet(sheet, close) }
             is Sheet.Picture -> PictureView(sheet.url, close)
-            is Sheet.Ask -> AlertDialog(close, { Btn(sheet.yes, tone = if (sheet.danger) Tone.DANGER else Tone.MAIN, small = true) { close(); sheet.onYes() } }, dismissButton = { Btn("Cancel", tone = Tone.SOFT, small = true, onClick = close) }, title = { Txt(sheet.title, size = 20f, color = skin.bright, weight = FontWeight.Bold) }, text = { Txt(sheet.text, color = skin.soft) }, containerColor = skin.sheet)
+            is Sheet.Ask -> AlertDialog(close, { Btn(sheet.yes, tone = if (sheet.danger) Tone.DANGER else Tone.MAIN, small = true) { close(); sheet.onYes() } }, dismissButton = { Btn("Cancel", tone = Tone.SOFT, small = true, onClick = close) }, title = { Txt(sheet.title, size = 20f, color = skin.bright, weight = FontWeight.Bold) }, text = { Txt(sheet.text, color = skin.soft) }, containerColor = skin.sheet, modifier = OWN_WIDTH, properties = STEADY)
             is Sheet.Menu -> Bottom(sheet) { if (sheet.title.isNotEmpty()) Title(sheet.title); for (o in sheet.options) Item(o.icon, o.label, danger = o.danger, onClick = { close(); o.go() }) { Count(o.count) } }
             Sheet.WhatsNew -> WhatsNew(close)
             Sheet.Accounts -> Bottom(sheet) { Accounts(close) }
@@ -120,15 +139,21 @@ private fun Bottom(sheet: Sheet, bare: Boolean = false, scroll: Boolean = true, 
 
 @Composable fun Title(text: String) = Txt(text, Modifier.padding(horizontal = 18.dp, vertical = 9.dp), 20f, skin.bright, FontWeight.Bold)
 
+/** The colors of a super reaction. */
+val SUPER = Brush.linearGradient(listOf(Color(0xFF7B61FF), Color(0xFFE24BC2), Color(0xFFFF8A4C)))
+
 @Composable
 private fun MessageMenu(sheet: Sheet.MessageMenu, close: () -> Unit) {
     val u = ui; val s = skin; val m = sheet.message; val clip = LocalClipboard.current; val scope = rememberCoroutineScope()
+    var burst by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp), Arrangement.SpaceBetween) {
-        for (e in QUICK) Box(Modifier.size(45.dp).clip(CircleShape).background(s.hover).clickable { close(); u.react(m.id, e) }, Alignment.Center) { Twemoji(e, 25.dp) }
-        Box(Modifier.size(45.dp).clip(CircleShape).background(s.hover).clickable(onClickLabel = "More emoji") { u.show(Sheet.MoreEmoji(m.id)) }, Alignment.Center) { Icon(Ic.plus, "More emoji", Modifier.size(22.dp), s.bright) }
+        for (e in QUICK) Box(Modifier.size(45.dp).clip(CircleShape).background(s.hover).then(if (burst) Modifier.border(1.5.dp, SUPER, CircleShape) else Modifier).clickable { close(); u.react(m.id, e, burst) }, Alignment.Center) { Twemoji(e, 25.dp) }
+        Box(Modifier.size(45.dp).clip(CircleShape).background(s.hover).clickable(onClickLabel = "More emoji") { u.show(Sheet.MoreEmoji(m.id, burst)) }, Alignment.Center) { Icon(Ic.plus, "More emoji", Modifier.size(22.dp), s.bright) }
     }
+    if (burstsIn(s.id)) Row(Modifier.padding(horizontal = 14.dp, vertical = 5.dp).clip(CircleShape).background(if (burst) SUPER else SolidColor(s.hover)).clickable { burst = !burst; u.tick() }.semantics { selected = burst }.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) { Icon(Ic.spark, null, Modifier.size(17.dp), if (burst) Color.White else s.soft); Txt("Super Reaction", size = 14f, color = if (burst) Color.White else s.soft, weight = FontWeight.SemiBold) }
     Spacer(Modifier.height(7.dp))
     if (m.edited && m.was.isNotEmpty() && m.was != m.text) Txt("First sent as: ${m.was}", Modifier.padding(horizontal = 18.dp, vertical = 5.dp), 13f, s.muted, lines = 3)
+    if (m.media?.credit?.isNotEmpty() == true && !m.deleted) Txt(m.media.credit, Modifier.padding(horizontal = 18.dp, vertical = 5.dp), 13f, s.muted, lines = 1)
     Item(Ic.reply, "Reply", onClick = { close(); sheet.onReply() })
     if (m.text.isNotEmpty()) Item(Ic.copy, "Copy text", onClick = { scope.launch { clip.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("Message", m.text))); close(); if (android.os.Build.VERSION.SDK_INT < 33) u.say("Copied") } })
     Item(Ic.pin, if (m.pinned) "Unpin" else "Pin", onClick = { close(); u.pin(m) })
@@ -174,6 +199,7 @@ private fun GroupInfo(id: String, close: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(9.dp), Alignment.CenterHorizontally) { ChatAvatar(g, 76.dp, ring = skin.card); Txt(g.name, size = 22f, color = skin.bright, weight = FontWeight.Bold, align = TextAlign.Center) }
     for (f in x.members(g)) Row(Modifier.fillMaxWidth().clickable { u.profile(f.id) }.padding(horizontal = 18.dp, vertical = 8.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) { Avatar(f, 38.dp, status = x.presence(f).status, deco = false, ring = skin.card); Column { Name(f); Txt(x.line(f), size = 13f, color = skin.muted, lines = 1) } }
     Line(Modifier.padding(vertical = 8.dp))
+    if (timersIn(skin.id)) Item(Ic.clock, "Disappearing messages", timerName(g.timer), onClick = { u.show(Sheet.Timer(id)) })
     Item(Ic.edit, "Edit name and members", onClick = { u.show(Sheet.GroupEdit(id)) }); Item(Ic.pin, "Pinned messages", onClick = { u.show(Sheet.Pins(id)) }); Item(if (g.muted) Ic.bell else Ic.mute, if (g.muted) "Unmute" else "Mute", onClick = { close(); u.toggleMute(g) }); Item(Ic.trash, "Leave group", danger = true, onClick = { u.leave(g) })
 }
 
@@ -229,7 +255,7 @@ private fun PictureView(url: String, close: () -> Unit) {
 @Composable
 private fun WhatsNew(close: () -> Unit) {
     val s = skin
-    AlertDialog(close, { Btn("Got it", Modifier.fillMaxWidth(), onClick = close) }, title = { Txt("What's new in ${CHANGELOG.first().first}", size = 22f, color = s.bright, weight = FontWeight.ExtraBold) }, containerColor = s.sheet, text = {
+    AlertDialog(close, { Btn("Got it", Modifier.fillMaxWidth(), onClick = close) }, OWN_WIDTH, properties = STEADY, title = { Txt("What's new in ${CHANGELOG.first().first}", size = 22f, color = s.bright, weight = FontWeight.ExtraBold) }, containerColor = s.sheet, text = {
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
             for ((n, entry) in CHANGELOG.withIndex()) { if (n > 0) Txt(entry.first, Modifier.padding(top = 12.dp), 17f, s.bright, FontWeight.Bold); for (t in entry.second) Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) { Box(Modifier.padding(top = 8.dp).size(5.dp).background(s.link, CircleShape)); Txt("$t.", size = 15f) } }
         }

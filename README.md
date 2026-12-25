@@ -52,7 +52,7 @@ Open Nook and go to **Settings > API Keys**.
 | --- | --- | --- |
 | Gemini | Needed. Friends can't reply without it. | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | KLIPY | GIFs and stickers | [partner.klipy.com](https://partner.klipy.com) |
-| Pexels | Optional photos for new friends | [pexels.com/api](https://www.pexels.com/api/) |
+| Pexels | Optional photos for new friends, view-once photos in the Signal theme and video messages in the Telegram theme | [pexels.com/api](https://www.pexels.com/api/) |
 | Unsplash | Optional, used when there's no Pexels key. Paste the **Access Key**. | [unsplash.com/developers](https://unsplash.com/developers) |
 
 Tap **Check keys** to test them.
@@ -84,10 +84,12 @@ Install version 3 over version 2 and your chats move over when it first opens. I
 - **The songs, activities, links and stories are made up.** Nothing connects to Spotify or YouTube. The weather and trips friends talk about are made up too, on your phone, from the place and the season.
 - **Friends have lives of their own.** Storylines, birthdays, fights and trips go on whether you write or not, and people drift apart a little after about a week without a word. The faint "i" in the corner of a profile shows what's going on.
 - **Voice notes are read out by Gemini** the first time you press play. That uses your key, and the free limits for voices are small. The transcript is always there.
+- **Each theme has its own extras.** Super reactions in Discord, disappearing messages and view-once photos in Signal, effects, dice, gifts and video messages in Telegram.
+- **Disappearing messages** are deleted from your phone, and from the automatic backup the next time it is saved. Copies you exported yourself keep them. What you wrote has already gone to Google, and a friend can still remember it.
 - **Developer Mode.** Tap the version in **Settings > App Info** ten times quickly. It has switches for testing and turns itself off when you close the app. Its test call uses your microphone and sends your voice to Google while the call lasts. Nook doesn't save it.
 
 ## Credits
 
-Emoji are [Twemoji](https://github.com/jdecked/twemoji) 17.0.3, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). GIFs and stickers are powered by KLIPY. Photos come from Pexels and Unsplash, with a credit on each profile. The font is Figtree, and its license is in the app's files.
+Emoji are [Twemoji](https://github.com/jdecked/twemoji) 17.0.3, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). GIFs and stickers are powered by KLIPY. Photos and videos come from Pexels and Unsplash. The credit is on the profile, or in the menu when you hold a message. The font is Figtree, and its license is in the app's files.
 
 Developers: see [CLAUDE.md](CLAUDE.md) for how the code is laid out.

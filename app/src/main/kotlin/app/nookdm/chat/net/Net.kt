@@ -232,6 +232,9 @@ class Klipy(private val http: Http, private val hosts: Hosts, private val keys: 
     }
 }
 
+/** A short clip without sound, for a video message. */
+class Film(val url: String, val thumb: String, val credit: String, val seconds: Int)
+
 data class Photo(val url: String, val credit: String, val report: String = "")
 
 /** Optional profile pictures from Pexels or Unsplash. */
@@ -252,6 +255,21 @@ class Photos(private val http: Http, private val hosts: Hosts, private val keys:
         val r = http.send(Request.Builder().url(url).header("Authorization", headerSafe(keys().pexels)).build())
         if (!r.ok) throw ApiError("photo", if (r.status == 401) "Pexels didn't accept that key." else "Pexels couldn't load right now.")
         return r.body.at("photos").items().map { Photo("${it.at("src").at("original").str()}?auto=compress&cs=tinysrgb&fit=crop&w=$w&h=$h", "Photo by ${it.at("photographer").str()} on Pexels") }.filter { okImage(it.url) }
+    }
+
+    /** Only Pexels has videos. */
+    val films: Boolean get() = keys().pexels.isNotBlank()
+
+    suspend fun film(query: String): Film? {
+        val url = "${hosts.pexels}/v1/videos/search".toHttpUrl().newBuilder().addQueryParameter("query", query).addQueryParameter("per_page", "20").build()
+        val r = http.send(Request.Builder().url(url).header("Authorization", headerSafe(keys().pexels)).build())
+        if (!r.ok) throw ApiError("photo", if (r.status == 401) "Pexels didn't accept that key." else "Pexels couldn't load right now.")
+        return r.body.at("videos").items().mapNotNull { v ->
+            // The smallest one that still looks fine in a circle. These load over somebody's mobile data.
+            val f = v.at("video_files").items().filter { it.at("file_type").str() == "video/mp4" && okFilm(it.at("link").str()) }.sortedBy { minOf(it.at("width").int() ?: 9999, it.at("height").int() ?: 9999) }
+            val best = f.firstOrNull { minOf(it.at("width").int() ?: 0, it.at("height").int() ?: 0) >= 320 } ?: f.lastOrNull() ?: return@mapNotNull null
+            Film(best.at("link").str(), v.at("image").str().takeIf(::okImage).orEmpty(), "Video by ${v.at("user").at("name").str().ifEmpty { "unknown" }} on Pexels", v.at("duration").int() ?: 0)
+        }.let { l -> l.filter { it.seconds in 4..40 }.ifEmpty { l } }.take(8).randomOrNull()
     }
 
     private suspend fun unsplash(query: String, page: Int, w: Int, h: Int): List<Photo> {

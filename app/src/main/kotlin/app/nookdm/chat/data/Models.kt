@@ -60,6 +60,8 @@ sealed interface Chat {
     val nextPingAt: Long
     val pings: Int
     val since: Long
+    /** How long new messages last in Signal, in milliseconds. 0 keeps them. */
+    val timer: Long
 }
 
 @Immutable
@@ -142,6 +144,7 @@ data class Person(
     val requestSeen: Boolean = false,
     /** People this stranger says they know. Becomes real links once you are friends. */
     val knows: List<String> = emptyList(),
+    @ColumnInfo(defaultValue = "0") override val timer: Long = 0,
     /** The account this belongs to. A backup groups by account instead of repeating it. */
     @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 ) : Chat, Wearer {
@@ -165,6 +168,7 @@ data class Group(
     override val awaiting: Boolean = false,
     override val seenTs: Long = 0,
     override val holdUntil: Long = 0,
+    @ColumnInfo(defaultValue = "0") override val timer: Long = 0,
     @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 ) : Chat {
     override val title: String get() = name
@@ -197,8 +201,15 @@ data class Media(
     val w: Int = 0,
     val h: Int = 0,
     val poll: Poll? = null,
+    /** A still from a video. */
+    val thumb: String = "",
+    val credit: String = "",
+    /** [SEALED] for a photo that can be looked at once, [OPENED] when that has happened and the photo is gone. */
+    val once: Int = 0,
 ) {
     companion object {
+        const val SEALED = 1
+        const val OPENED = 2
         const val GIF = "gif"
         const val STICKER = "sticker"
         const val IMAGE = "image"
@@ -208,6 +219,12 @@ data class Media(
         /** A share card. [kind] is the service, [title] and [by] are made up, and there is no address behind it. */
         const val LINK = "link"
         const val POLL = "poll"
+        /** One of Telegram's games. [title] is the emoji and [w] what came out. */
+        const val DICE = "dice"
+        /** A small gift that stays in the chat. [title] is which one, [by] the words with it. */
+        const val PRESENT = "present"
+        /** A round video message. [title] is what they say, [url] the clip they say it over, [w] its length in seconds. */
+        const val ROUND = "round"
         val PICTURES = setOf(GIF, STICKER, IMAGE)
     }
 }
@@ -218,7 +235,7 @@ data class Reply(val id: String, val sender: String, val text: String)
 
 @Immutable
 @Serializable
-data class Reaction(val emoji: String, val by: List<String>)
+data class Reaction(val emoji: String, val by: List<String>, /** Whoever of them made it a super reaction. */ val burst: List<String> = emptyList())
 
 @Immutable
 @Serializable
@@ -240,10 +257,15 @@ data class Message(
     @ColumnInfo(defaultValue = "0") val arrives: Long = 0,
     /** What an edited message said first. */
     @ColumnInfo(defaultValue = "") val was: String = "",
+    /** The emoji that flies across the screen with it. */
+    @ColumnInfo(defaultValue = "") val effect: String = "",
+    /** How long it lasts once it was sent or read, and when that is over. 0 is never. */
+    @ColumnInfo(defaultValue = "0") val lasts: Long = 0,
+    @ColumnInfo(defaultValue = "0") val goneAt: Long = 0,
     @ColumnInfo(defaultValue = "") @Transient val accountId: String = GUEST,
 ) {
     val mine: Boolean get() = sender == ME
-    val isPicture: Boolean get() = media != null && media.type in Media.PICTURES
+    val isPicture: Boolean get() = media != null && media.type in Media.PICTURES && media.once == 0
 }
 
 /** Something shown for a day in the themes whose app has stories. [author] is [ME] or a friend. */

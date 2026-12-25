@@ -91,6 +91,7 @@ private fun World(model: AppModel, snap: Snap, welcome: Welcome, link: StateFlow
                     LaunchedEffect(asked) { if (asked.isEmpty()) return@LaunchedEffect; if (asked == Notifier.FRIENDS) u.go(Ui.FRIENDS) else if (graph.repo.chat(asked) != null) { u.open(asked) } else u.home(); onLink() }
                     LaunchedEffect(Unit) { if (graph.repo.device.value.lastSeenVersion != BuildConfig.VERSION_NAME) { u.show(Sheet.WhatsNew); u.model.run { graph.repo.editDevice { it.copy(lastSeenVersion = BuildConfig.VERSION_NAME) } } } }
                     SheetHost()
+                    EffectHost()
                     BannerHost()
                 }
                 Toast()

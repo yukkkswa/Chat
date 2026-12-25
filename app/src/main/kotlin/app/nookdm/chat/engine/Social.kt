@@ -297,7 +297,7 @@ class Social(private val repo: Repo, private val gemini: Gemini, private val pho
     // ---------- gifts, blocking, leaving ----------
     suspend fun gift(id: String, item: Item) {
         repo.editPerson(id) { p -> wear(p, item).copy(lookAt = now()) }
-        engine.send(id, media = Media(Media.GIFT, kind = item.kind, title = item.id))
+        engine.send(id, given = Media(Media.GIFT, kind = item.kind, title = item.id))
     }
 
     private fun wear(p: Person, i: Item): Person = when (i.kind) {

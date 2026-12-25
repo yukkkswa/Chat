@@ -11,7 +11,10 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import app.nookdm.chat.audio.Playback
 import app.nookdm.chat.data.*
 import app.nookdm.chat.engine.Catalog
+import app.nookdm.chat.engine.DICE
 import app.nookdm.chat.engine.Dev
+import app.nookdm.chat.engine.EFFECTS
+import app.nookdm.chat.engine.sides
 import app.nookdm.chat.engine.Force
 import app.nookdm.chat.engine.Nudge
 import app.nookdm.chat.engine.Own
@@ -51,7 +54,7 @@ class AppTest {
     @Before fun up() {
         WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().build())
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { asked += request.body?.utf8() ?: ""; if ("interactions" in request.url.encodedPath) return spoken(); return MockResponse.Builder().code(200).body(NookJson.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.buildJsonObject { put("candidates", kotlinx.serialization.json.JsonArray(listOf(NookJson.parseToJsonElement("""{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(answer)}}]}}""")))) })).build() } }
+        server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { asked += request.body?.utf8() ?: ""; if ("interactions" in request.url.encodedPath) return spoken(); if ("videos/search" in request.url.encodedPath) return json(FILMS); if ("v1/search" in request.url.encodedPath) return json(PHOTOS); return MockResponse.Builder().code(200).body(NookJson.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.buildJsonObject { put("candidates", kotlinx.serialization.json.JsonArray(listOf(NookJson.parseToJsonElement("""{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(answer)}}]}}""")))) })).build() } }
         server.start(); val u = server.url("/").toString().trimEnd('/')
         g = Graph(app, Hosts(u, u, u, u), Room.inMemoryDatabaseBuilder(app, NookDatabase::class.java).build(), "test${System.nanoTime()}", speaker)
         g.engine.pace = 0.0; Own.still = true
@@ -59,6 +62,9 @@ class AppTest {
     }
     @After fun down() = server.close()
 
+    private fun json(text: String) = MockResponse.Builder().code(200).body(text).build()
+    private val FILMS = """{"videos":[{"image":"https://images.pexels.com/a.jpg","duration":12,"user":{"name":"Ann Lee"},"video_files":[{"file_type":"video/mp4","width":1920,"height":1080,"link":"https://videos.pexels.com/big.mp4"},{"file_type":"video/mp4","width":640,"height":360,"link":"https://videos.pexels.com/small.mp4"},{"file_type":"video/mp4","width":426,"height":240,"link":"https://videos.pexels.com/tiny.mp4"},{"file_type":"video/mp4","width":640,"height":360,"link":"https://evil.example/pexels.com.mp4"}]}]}"""
+    private val PHOTOS = """{"photos":[{"src":{"original":"https://images.pexels.com/p.jpg"},"photographer":"Bo"}]}"""
     /** A second of sound, the way Gemini sends it. */
     private fun spoken(): MockResponse { val pcm = ByteArray(48_000) { (it / 480).toByte() }; return MockResponse.Builder().code(200).body("""{"steps":[{"type":"model_output","content":[{"type":"audio","mime_type":"audio/l16","data":"${java.util.Base64.getEncoder().encodeToString(pcm)}"}]}]}""").build() }
     private val speaker = object : app.nookdm.chat.audio.Speaker {
@@ -199,10 +205,79 @@ class AppTest {
     @Test fun `every developer trigger puts something in the chat`() = runBlocking {
         try {
             answer = "probably going home soon then ||| ok"; Dev.unlock(); Dev.edit { it.copy(speed = 0, awake = true) }
-            for (f in Force.entries - Force.STORY - Force.LOOK) { val before = log("theo").firstOrNull()?.ts ?: 0; withTimeout(20_000) { g.engine.force("theo", f).join() }; assertTrue(f.name, log("theo").any { it.sender == "theo" && it.ts > before }); assertTrue(f.name, g.engine.live.value["theo"]?.typing.isNullOrEmpty()) }
+            for (f in Force.entries.filter { it.theme.isEmpty() } - Force.STORY - Force.LOOK) { val before = log("theo").firstOrNull()?.ts ?: 0; withTimeout(20_000) { g.engine.force("theo", f).join() }; assertTrue(f.name, log("theo").any { it.sender == "theo" && it.ts > before }); assertTrue(f.name, g.engine.live.value["theo"]?.typing.isNullOrEmpty()) }
             assertTrue(log("theo").any { it.media?.type == Media.LINK }); assertTrue(log("theo").any { it.edited && it.was.isNotEmpty() }); assertTrue(Dev.state.value.calls.isNotEmpty()); assertFalse(Dev.state.value.calls.any { "test-gemini" in it.prompt })
         } finally { Dev.reset() }
         assertFalse(Dev.awake); assertEquals(1.0, Dev.pace, 0.0)
+    }
+
+    // ---------- what only one of the apps has ----------
+    private suspend fun theme(t: String) = g.repo.editSettings { it.copy(theme = t) }
+    private suspend fun fast() { Dev.unlock(); Dev.edit { it.copy(speed = 0, awake = true, noLeftOnRead = true) } }
+    private suspend fun answered(what: String, ok: suspend () -> Boolean) = wait(what) { g.repo.editPerson("theo") { it.copy(holdUntil = if (it.holdUntil > 0) 1 else 0) }; g.engine.sweep(true); ok() }
+
+    @Test fun `super reactions add up, turn off and belong to Discord`() = runBlocking {
+        val m = g.repo.addMessage(Message("sr", "theo", ME, "look at this", System.currentTimeMillis()))!!
+        g.engine.react(m.id, "🔥", ME); g.engine.react(m.id, "🔥", ME, true); var r = g.repo.db.messages().get("sr")!!.reactions.single(); assertEquals(listOf(ME), r.by); assertEquals(listOf(ME), r.burst)
+        g.engine.react(m.id, "🔥", "theo", true); g.engine.react(m.id, "🔥", ME); r = g.repo.db.messages().get("sr")!!.reactions.single(); assertEquals(listOf("theo"), r.by); assertEquals(listOf("theo"), r.burst)
+        g.engine.react(m.id, "🔥", "theo"); assertTrue(g.repo.db.messages().get("sr")!!.reactions.isEmpty())
+        try { fast(); g.engine.force("theo", Force.BURST).join(); assertEquals(listOf("theo"), g.repo.db.messages().get("sr")!!.reactions.single().burst) } finally { Dev.reset() }
+    }
+
+    @Test fun `messages with a timer are really deleted, and only in Signal do new ones get one`() = runBlocking {
+        theme("signal"); g.engine.setTimer("theo", 30_000).join(); assertTrue(log("theo").any { it.sender == SYS && "30 seconds" in it.text })
+        g.engine.send("theo", "gone soon").join(); val m = log("theo").first { it.text == "gone soon" }; assertEquals(30_000L, m.lasts); assertEquals(m.ts + 30_000, m.goneAt)
+        // Something they wrote starts counting when you read it.
+        g.repo.addMessage(Message("in", "theo", "theo", "read me", System.currentTimeMillis(), lasts = 30_000)); assertEquals(0L, g.repo.db.messages().get("in")!!.goneAt); g.engine.read("theo"); wait("the clock") { g.repo.db.messages().get("in")!!.goneAt > 0 }
+        for (id in listOf(m.id, "in")) g.repo.editMessage(id) { it.copy(goneAt = System.currentTimeMillis() - 1) }
+        val saved = NookJson.encodeToString(Backup.serializer(), g.repo.snapshot(false)); assertTrue(Backup.parse(saved, g.files).worlds.single().messages.none { it.id == m.id })
+        g.engine.sweep(true); assertNull(g.repo.db.messages().get(m.id)); assertNull(g.repo.db.messages().get("in"))
+        theme("telegram"); g.engine.send("theo", "this one stays").join(); assertEquals(0L, log("theo").first { it.text == "this one stays" }.lasts)
+    }
+
+    @Test fun `an expired message goes by itself while the app is open`() = runBlocking {
+        theme("signal"); g.engine.setTimer("rin", 30_000).join(); g.repo.addMessage(Message("quick", "rin", ME, "psst", System.currentTimeMillis(), lasts = 700, goneAt = System.currentTimeMillis() + 700)); g.engine.send("rin", "later").join()
+        assertNotNull(g.repo.db.messages().get("quick")); wait("it to go") { g.repo.db.messages().get("quick") == null }; assertTrue(log("rin").any { it.text == "later" })
+    }
+
+    @Test fun `a view-once photo is seen once and then deleted`() = runBlocking {
+        try {
+            theme("signal"); fast(); val url = "nook:0123456789abcdef.jpg"; g.files.restore(url.removePrefix("nook:"), android.util.Base64.encodeToString(byteArrayOf(1, 2, 3), android.util.Base64.NO_WRAP))
+            val f = g.files.file(url); assertNotNull(f); assertTrue(f!!.exists())
+            g.engine.send("theo", given = Media(Media.IMAGE, url, once = Media.SEALED)); answered("them to look") { log("theo").any { it.mine && it.media?.once == Media.OPENED } }
+            assertTrue(asked.any { "view-once photo" in it && "AQID" in it }); assertFalse(f.exists()); assertTrue(log("theo").none { url in (it.media?.url ?: "") })
+            // One of theirs, which you open.
+            g.repo.editKeys { it.copy(pexels = "test-pexels") }; answer = "[PHOTO: cold coffee] look at this"; g.engine.force("theo", Force.ONCE).join()
+            val m = log("theo").first { it.sender == "theo" && it.media?.once == Media.SEALED }; assertEquals("cold coffee", m.media!!.title); assertFalse(m.isPicture)
+            g.engine.opened(m.id); assertEquals("", g.repo.db.messages().get(m.id)!!.media!!.url); assertEquals(Media.OPENED, g.repo.db.messages().get(m.id)!!.media!!.once)
+        } finally { Dev.reset() }
+    }
+
+    @Test fun `dice are thrown, not written, and a friend throws back`() = runBlocking {
+        try {
+            theme("telegram"); fast(); answer = "ha"
+            for (e in DICE) { g.engine.send("rin", e).join(); val d = log("rin").first { it.mine }.media!!; assertEquals(Media.DICE, d.type); assertEquals(e, d.title); assertTrue(d.w in 1..sides(e)) }
+            theme("discord"); g.engine.send("rin", "🎲").join(); assertNull(log("rin").first { it.mine }.media); theme("telegram")
+            g.engine.force("theo", Force.DICE).join(); assertTrue(log("theo").any { it.sender == "theo" && it.media?.type == Media.DICE })
+            wait("a throw back") { g.engine.send("theo", "🎯").join(); answered("an answer") { g.repo.friend("theo")!!.awaiting.not() }; log("theo").any { it.sender == "theo" && it.media?.title == "🎯" } }
+            assertTrue(asked.any { "They threw 🎯" in it })
+        } finally { Dev.reset() }
+    }
+
+    @Test fun `gifts, effects and video messages in Telegram`() = runBlocking {
+        try {
+            theme("telegram"); fast(); answer = "for you"; val xp = g.repo.friend("theo")!!.xp
+            g.engine.send("theo", given = Media(Media.PRESENT, title = "bear", by = "so you sleep better")); answered("a thank you") { log("theo").any { it.sender == "theo" && it.text == "for you" } }
+            assertTrue(asked.any { "a teddy bear, with the words" in it }); assertTrue(g.repo.friend("theo")!!.xp >= xp)
+            g.engine.force("theo", Force.PRESENT).join(); assertEquals("for you", log("theo").first { it.sender == "theo" && it.media?.type == Media.PRESENT }.media!!.by)
+            g.engine.force("theo", Force.EFFECT).join(); assertTrue(log("theo").any { it.sender == "theo" && it.effect in EFFECTS })
+            g.engine.send("theo", "boom", effect = "🔥").join(); assertEquals("🔥", log("theo").first { it.text == "boom" }.effect); g.engine.send("gc", "boom", effect = "🔥").join(); assertEquals("", log("gc").first { it.text == "boom" }.effect)
+            g.repo.editKeys { it.copy(pexels = "test-pexels") }; answer = "[VIDEO: okay so um look at this rain | rain window]"; g.engine.force("theo", Force.ROUND).join()
+            val v = log("theo").first { it.media?.type == Media.ROUND }.media!!; assertEquals("https://videos.pexels.com/small.mp4", v.url); assertTrue("look at this rain" in v.title); assertEquals("Video by Ann Lee on Pexels", v.credit)
+            // All of it has to survive a backup.
+            val was = log("theo").filter { it.media != null || it.effect.isNotEmpty() }.map { Triple(it.id, it.media, it.effect) }; val b = Backup.parse(NookJson.encodeToString(Backup.serializer(), g.repo.snapshot(false)), g.files); val by = b.worlds.single().messages.associateBy { it.id }
+            for ((id, media, fx) in was) { assertEquals(media, by[id]!!.media); assertEquals(fx, by[id]!!.effect) }
+        } finally { Dev.reset() }
     }
 
     // ---------- lives of their own ----------

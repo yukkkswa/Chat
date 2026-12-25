@@ -57,7 +57,7 @@ const val RULES = """HOW REAL PEOPLE TEXT
 - One exception to all of this: if they seem to be in danger or talk about hurting themselves, drop the act of being busy or dry. Be warm, clear and direct, take it seriously, and tell them to contact someone they trust or local emergency help right now.
 - Text in (parentheses) inside the chat is app information, not something they typed. Never write notes like that yourself."""
 
-private const val WISH = "It's their birthday today and you remembered. Wish them a happy birthday, without a speech."
+const val WISH = "It's their birthday today and you remembered. Wish them a happy birthday, without a speech."
 private val BORN = Regex("birthday is (\\d\\d)-(\\d\\d)")
 private fun word(n: Double, a: List<String>) = a[(n / 100.01 * a.size).toInt().coerceIn(0, a.size - 1)]
 private fun fmt(p: String) = DateTimeFormatter.ofPattern(p, Locale.US)
@@ -251,7 +251,7 @@ $RULES
 HIDDEN TAGS (removed before sending, write them exactly like this)
 - ||| splits separate messages. Usually one message. Sometimes two. Three or four only in a burst.
 - Start every reply with [VIBE:n], n from -2 to 2, for how their last message felt: 2 lovely, 0 neutral, -2 rude.
-- Rarely, when it truly fits, [REACT:emoji] reacts to their last message. You may send only the reaction.
+- Rarely, when it truly fits, [REACT:emoji] reacts to their last message. You may send only the reaction.${if (effectsIn(repo.settings.theme, false)) "\n- Maybe once in fifty messages, for real news, a birthday or to be an idiot, [EFFECT:emoji] in front of a message fills the screen with it. Only one of ${EFFECTS.joinToString(" ")}." else ""}
 - If you say goodnight and really go to sleep, end with [GN].${if (moment.isEmpty()) "" else "\n\nTHIS TIME\n$moment"}
 
 Write only the tags and the message text."""
@@ -427,6 +427,10 @@ Return a JSON array of 1 to 5 objects in the order they are sent: {"who": userna
             x.type == Media.LINK -> "(shared a ${x.kind} ${if (x.kind == "Reddit") "post" else if (x.kind == "SoundCloud") "track" else if (x.kind == "Pinterest") "board" else "video"}: \"${x.title}\" from ${x.by})"
             x.type == Media.POLL -> "(made a poll \"${x.title}\": ${x.poll?.options.orEmpty().joinToString(", ") { o -> o.text + if (o.by.isEmpty()) "" else " [picked by ${o.by.joinToString { w -> voter(w, m.chatId) }}]" }})"
             x.type == Media.VOICE -> "(voice note) ${x.title}"
+            x.type == Media.DICE -> "(threw ${x.title} in the app and ${outcome(x.title, x.w)})"
+            x.type == Media.PRESENT -> "(sent a gift in the app: a ${presentOf(x.title)?.name?.lowercase() ?: "small thing"}${if (x.by.isEmpty()) "" else ", with the words \"${x.by}\""})"
+            x.type == Media.ROUND -> "(round video message) ${x.title}"
+            x.once > 0 -> "(sent a view-once photo${if (x.title.isEmpty()) "" else " of ${x.title}"}${if (x.once == Media.OPENED) ", it's gone now" else ""})"
             x.type == Media.GIFT -> "(gifted you the profile item \"${Catalog.find(x.kind, x.title)?.name ?: "something"}\", you are wearing it now)"
             else -> "(sent a ${when (x.type) { Media.GIF -> "GIF"; Media.STICKER -> "sticker"; else -> "photo" }}${if (x.title.isEmpty()) "" else ": ${x.title}"})"
         }

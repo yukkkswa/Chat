@@ -20,12 +20,12 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 | --- | --- |
 | `NookApp.kt` | `Graph`, the hand-made dependency graph, and the glue between engine, sounds and notifications |
 | `data/` | Room entities and DAOs, `Repo` (StateFlows over the account that is logged in), `Auth` (`AuthRepository`, accounts, password hashing), preferences, key encryption, `Backup` and `Legacy` (v1 and v2 import) |
-| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Own` (storylines, trips, birthdays, weather) and `Circle` (fights and plans between friends), `Habits` (what friends notice, words that rub off), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `TestCall` (voice call), `Stories` |
-| `net/` | Gemini, its Live API for calls (`LiveSocket`), its voices (`Speech`), KLIPY, Pexels, Unsplash. `Hosts` lets tests use a local server |
+| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Own` (storylines, trips, birthdays, weather) and `Circle` (fights and plans between friends), `Habits` (what friends notice, words that rub off), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `TestCall` (voice call), `Stories`, `Extras` (what only one theme has: timers, effects, dice, gifts) |
+| `net/` | Gemini, its Live API for calls (`LiveSocket`), its voices (`Speech`), KLIPY, Pexels, Unsplash, `Reels` (keeps the clips of video messages in the cache). `Hosts` lets tests use a local server |
 | `backup/` | Automatic copy through MediaStore, v2 WebView import |
 | `audio/` | Sound packs made from PCM with `AudioTrack`, `CallAudio` (microphone and speaker of a call) and `VoiceNotes` (makes, caches and plays them) |
 | `work/` | `LifeWorker`, scheduling, notifications and their Reply and Mark as read buttons |
-| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages, `PollView.kt` and `StoryViews.kt` draw those per theme |
+| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages, `PollView.kt` and `StoryViews.kt` draw those per theme, `ExtraViews.kt` draws what only one theme has |
 
 `app/src/main/assets/`: `personas.json`, `world.json`, `emoji.json`. Room schemas are in `app/schemas` and are committed.
 
@@ -77,6 +77,18 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 - Stories exist only for `STORY_THEMES`, so never in Discord: not shown, not posted, not mentioned in a prompt. They are gone after a day.
 - When a friend posts, sees a story or changes their picture comes from `hash` and dates, so it doesn't matter how often the app wakes up.
 - A reply to a story quotes it with the ID `story:<id>`.
+
+## What only one theme has
+
+- `Extras.kt` says who has what: `burstsIn` (Discord), `timersIn` and `onceIn` (Signal), `playIn` and `effectsIn` (Telegram). New ones are made only in that theme. What is already in a chat shows in every theme.
+- **Timers.** `Message.lasts` is how long, `goneAt` when it's over. Your own start when sent, theirs when read. `ChatEngine.fade` really deletes them, also in `sweep`. `echo` keeps them in memory only, so a friend doesn't lose the thread. Friends never turn a timer on: it would delete the person's chats.
+- **View-once.** `Media.once` is `SEALED` or `OPENED`. Gemini gets the photo with one answer, then `opened` deletes the file and the address. `isPicture` is false for these, so they never land in a media grid.
+- **Dice** are rolled by `toss` before Gemini is asked, so nobody can cheat. Prompts only say what came out.
+- **Gifts** (`PRESENT`) are messages, and the shelf on a profile is a query over them. Store items stay `GIFT`.
+- **Video messages** are a Pexels clip with the friend's voice from `VoiceNotes`. Only `okFilm` addresses are ever loaded. Without a Pexels key friends don't send them.
+- A new media type also needs `previewOf`, `Prompts.note`, `Body` and `Backup.checked()`, which drops what it doesn't know.
+- `Ui.fly` sends emoji across the screen. `Ui.first` makes sure something plays once.
+- A dialog sets its own width (`STEADY` in `Sheets.kt`). With Android's default width an emoji at the end of a line makes it lay itself out forever.
 
 ## Themes
 

@@ -39,6 +39,7 @@ import app.nookdm.chat.net.Hosts
 import app.nookdm.chat.net.Http
 import app.nookdm.chat.net.Klipy
 import app.nookdm.chat.net.Photos
+import app.nookdm.chat.net.Reels
 import app.nookdm.chat.net.Speech
 import app.nookdm.chat.work.Background
 import app.nookdm.chat.work.Look
@@ -110,11 +111,13 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
     val gemini = Gemini(http, hosts, { repo.keys.value }, { repo.settings })
     val klipy = Klipy(http, hosts, { repo.keys.value }, { repo.device.value.installId })
     val photos = Photos(http, hosts) { repo.keys.value }
+    val reels = Reels(http.client, app.cacheDir.resolve("reels"))
     val sounds = SoundPlayer(app)
     val notifier = Notifier(app)
     val engine = ChatEngine(repo, gemini, files, this, life)
     val social = Social(repo, gemini, photos, engine, this)
     val stories = Stories(repo, gemini, photos, engine)
+    init { engine.camera = photos }
     val voices = VoiceNotes(Speech(http, hosts) { repo.keys.value }, app.cacheDir.resolve("voice"), speaker, scope)
     val backup = BackupStore(app, repo, files, scope)
     /** Swap this for a server backed one and the screens stay as they are. */

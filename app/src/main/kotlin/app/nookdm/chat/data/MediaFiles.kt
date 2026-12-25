@@ -68,6 +68,7 @@ class MediaFiles(private val context: Context) {
         return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, p) } ?: throw java.io.IOException("This phone can't open that picture.")
     }
 
+    fun delete(url: String) { file(url)?.delete() }
     /** Deletes photos nothing points at any more. */
     fun sweep(used: Set<String>) { dir.listFiles()?.forEach { if (SCHEME + it.name !in used && System.currentTimeMillis() - it.lastModified() > DAY) it.delete() } }
     fun clear() { dir.listFiles()?.forEach { it.delete() } }

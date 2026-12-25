@@ -1,10 +1,15 @@
 package app.nookdm.chat.data
 
 import app.nookdm.chat.engine.Catalog
+import app.nookdm.chat.engine.TIMERS
 import app.nookdm.chat.engine.World
 import app.nookdm.chat.engine.cleanUsername
+import app.nookdm.chat.engine.diceOf
+import app.nookdm.chat.engine.effectOf
 import app.nookdm.chat.engine.pick
+import app.nookdm.chat.engine.presentOf
 import app.nookdm.chat.engine.rollLife
+import app.nookdm.chat.engine.sides
 import app.nookdm.chat.engine.zoneOf
 import app.nookdm.chat.net.at
 import app.nookdm.chat.net.bool
@@ -12,6 +17,7 @@ import app.nookdm.chat.net.double
 import app.nookdm.chat.net.int
 import app.nookdm.chat.net.items
 import app.nookdm.chat.net.long
+import app.nookdm.chat.net.okFilm
 import app.nookdm.chat.net.okImage
 import app.nookdm.chat.net.str
 import java.time.Instant
@@ -116,29 +122,34 @@ private fun AccountData.checked(): AccountData {
         p.copy(
             persona = if (lost) World.personas.pick().id else p.persona, name = p.name.take(40).ifBlank { "friend" }, username = cleanUsername(p.username).ifEmpty { "friend" }, bio = p.bio.take(300), custom = p.custom.take(80), pronouns = p.pronouns.take(30), nick = p.nick.take(32),
             avatar = image(p.avatar), bannerUrl = image(p.bannerUrl), hue = Math.floorMod(p.hue, 6), deco = known(Catalog.DECO, p.deco), banner = known(Catalog.BANNER, p.banner), plate = known(Catalog.PLATE, p.plate), theme = known(Catalog.THEME, p.theme), fx = known(Catalog.FX, p.fx), badges = badges(p.badges),
-            country = World.country(p.country).name, tz = zoneOf(p.tz).id, bed = p.bed.coerceIn(0.0, 24.0), wake = p.wake.coerceIn(0.0, 38.0), typo = p.typo.coerceIn(0.0, .3), mood = p.mood.coerceIn(0.0, 100.0), xp = p.xp.coerceAtLeast(0), workdays = p.workdays.filter { it in 0..6 }.distinct(),
+            country = World.country(p.country).name, tz = zoneOf(p.tz).id, bed = p.bed.coerceIn(0.0, 24.0), wake = p.wake.coerceIn(0.0, 38.0), typo = p.typo.coerceIn(0.0, .3), mood = p.mood.coerceIn(0.0, 100.0), xp = p.xp.coerceAtLeast(0), timer = p.timer.takeIf { it in TIMERS } ?: 0, workdays = p.workdays.filter { it in 0..6 }.distinct(),
             relation = if (p.relation == Relation.INCOMING || p.relation == Relation.OUTGOING) p.relation else Relation.FRIEND,
         )
     }
     val friends = folks.filter { it.relation == Relation.FRIEND }.mapTo(HashSet()) { it.id }
-    val rooms = groups.filter { it.id.isNotBlank() && it.id !in friends }.distinctBy { it.id }.map { g -> g.copy(name = g.name.take(40).ifBlank { "group" }, members = g.members.filter { it in friends }.distinct()) }.filter { it.members.isNotEmpty() }
+    val rooms = groups.filter { it.id.isNotBlank() && it.id !in friends }.distinctBy { it.id }.map { g -> g.copy(name = g.name.take(40).ifBlank { "group" }, timer = g.timer.takeIf { it in TIMERS } ?: 0, members = g.members.filter { it in friends }.distinct()) }.filter { it.members.isNotEmpty() }
     val chats = friends + rooms.map { it.id }
     val s = prefs.settings
     val me = prefs.me
     return copy(
         people = folks, groups = rooms, links = links.filter { it.a in friends && it.b in friends && it.a < it.b }.distinct(),
-        messages = messages.filter { it.chatId in chats && it.id.isNotBlank() }.distinctBy { it.id }.map { m ->
+        messages = messages.filter { it.chatId in chats && it.id.isNotBlank() && (it.goneAt <= 0 || it.goneAt > now) }.distinctBy { it.id }.map { m ->
             val x = m.media
             val media = when {
                 x == null -> null
-                x.type in Media.PICTURES -> image(x.url).let { u -> if (u.isEmpty()) null else x.copy(url = u, w = x.w.coerceIn(0, 8000), h = x.h.coerceIn(0, 8000)) }
+                // Once a photo was looked at there is nothing left of it but the fact.
+                x.type == Media.IMAGE && x.once == Media.OPENED -> Media(Media.IMAGE, title = x.title.take(120), once = Media.OPENED)
+                x.type == Media.DICE -> if (diceOf(x.title).isEmpty()) null else Media(Media.DICE, title = diceOf(x.title), w = x.w.coerceIn(1, sides(diceOf(x.title))))
+                x.type == Media.PRESENT -> if (presentOf(x.title) == null) null else Media(Media.PRESENT, title = x.title, by = x.by.take(200))
+                x.type == Media.ROUND -> if (!okFilm(x.url) || x.title.isBlank()) null else Media(Media.ROUND, x.url, x.title.take(600), w = x.w.coerceIn(1, 900), thumb = if (okImage(x.thumb)) x.thumb else "", credit = x.credit.take(120))
+                x.type in Media.PICTURES -> image(x.url).let { u -> if (u.isEmpty()) null else x.copy(url = u, w = x.w.coerceIn(0, 8000), h = x.h.coerceIn(0, 8000), once = if (x.once == Media.SEALED && x.type == Media.IMAGE) Media.SEALED else 0, credit = x.credit.take(120)) }
                 x.type == Media.GIFT -> if (Catalog.find(x.kind, x.title) == null) null else x
                 x.type == Media.LINK -> x.copy(url = "", title = x.title.take(120), by = x.by.take(60), w = x.w.coerceIn(0, 36000))
                 x.type == Media.POLL -> x.poll?.options.orEmpty().filter { it.text.isNotBlank() }.take(12).let { l -> if (l.size < 2 || x.title.isBlank()) null else Media(Media.POLL, title = x.title.take(300), poll = Poll(l.map { it.copy(text = it.text.take(100), by = it.by.filter { w -> w == ME || w in friends }.distinct()) }, x.poll!!.many)) }
                 x.type == Media.VOICE || x.type == Media.MUSIC -> x.copy(url = "", w = x.w.coerceIn(1, 900))
                 else -> null
             }
-            m.copy(text = m.text.take(4000), was = m.was.take(4000), arrives = m.arrives.coerceAtMost(now), ts = m.ts.coerceAtMost(now), media = media)
+            m.copy(text = m.text.take(4000), was = m.was.take(4000), arrives = m.arrives.coerceAtMost(now), ts = m.ts.coerceAtMost(now), media = media, effect = effectOf(m.effect), lasts = m.lasts.coerceIn(0, TIMERS.first()), goneAt = if (m.lasts > 0) m.goneAt.coerceIn(0, now + m.lasts.coerceAtMost(TIMERS.first())) else 0)
         },
         memories = memories.filter { it.personId in friends && (it.kind in VAULT || it.kind == SELF || it.kind == SLANG) }.map { it.copy(text = it.text.take(140)) }, plans = plans.filter { it.personId in chats }, lore = lore.filter { it.a in friends && it.b in friends }, owned = owned.filter { Catalog.byKey(it) != null }.distinct(),
         stories = stories.filter { it.id.isNotBlank() && (it.author == ME || it.author in friends) && now - it.ts in 0 until Story.LIFE }.distinctBy { it.id }
