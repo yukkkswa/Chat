@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "threejs-devtools-mcp": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "threejs-devtools-mcp"
+      ],
+      "env": {}
+    }
+  }
+}
