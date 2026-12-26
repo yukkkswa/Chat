@@ -86,6 +86,10 @@ class Talk(
     private var pokes = 0
     private var reminders = 0
     @Volatile var muted = false
+    /** A video is on. Nobody minds silence then, and what comes out of the speaker shouldn't count as talking. */
+    @Volatile var calm = false
+    @Volatile private var worn = false
+    private var wornAt = 0L
 
     private fun now() = System.currentTimeMillis()
     private val over get() = _state.value.phase == CallPhase.ENDED
@@ -143,7 +147,10 @@ class Talk(
 
     /** Runs on the microphone's own thread. */
     private fun mic(pcm: ByteArray) {
-        if (muted) pcm.fill(0) else if (volume(pcm) > 700) loudAt = now()
+        val loud = if (muted) 0.0 else volume(pcm)
+        if (loud > if (calm && !worn) 1500 else 700) loudAt = now()
+        // Android takes most of the video out of the microphone. This keeps the rest from interrupting them.
+        if (muted || calm && !worn && now() - loudAt > 700) pcm.fill(0)
         socket?.send(pcm)
         _state.update { it.copy(sent = it.sent + pcm.size) }
     }
@@ -154,7 +161,8 @@ class Talk(
     private fun tend(): Boolean {
         if (over) return false
         val t = now(); val theirs = audio.left() > 0
-        if (theirs) quietSince = t
+        if (theirs || calm) quietSince = t
+        if (t - wornAt > 3000) { wornAt = t; worn = audio.headset }
         _state.update { it.copy(theirs = theirs, mine = !muted && t - loudAt < 350) }
         // A real phone call always wins.
         if (audio.taken()) { end("", By.ME); return false }
@@ -168,14 +176,14 @@ class Talk(
                 2 -> socket?.prompt("(nobody answers. Say you're hanging up, in your own way, and hang up)")
                 else -> { end("", By.THEM); return false }
             }
-        } else if (leash != null && reminders < 2 && t - since > leash.ms + reminders * 100_000L && !serious()) {
+        } else if (leash != null && reminders < 2 && t - since > leash.ms * (if (calm) 3 else 1) + reminders * 100_000L && !serious()) {
             reminders++
             socket?.prompt(if (reminders == 1) "(${leash.why} Bring it up soon, say bye in your own way and hang up. Don't rush it)" else "(you really have to go now. Say bye and hang up)")
         }
         return true
     }
     /** Nobody hangs up on someone who is in trouble. */
-    private fun serious() = _state.value.lines.any { it.mine && HEAVY.containsMatchIn(it.text) }
+    fun serious() = _state.value.lines.any { it.mine && HEAVY.containsMatchIn(it.text) }
 
     /** They said bye. Their last words still play before the line goes dead. */
     private fun leave() {

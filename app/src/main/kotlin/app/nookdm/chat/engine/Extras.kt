@@ -11,6 +11,7 @@ import kotlin.random.Random
  * after the theme changes, and a message that was meant to disappear still does.
  */
 fun burstsIn(theme: String) = theme == "discord"
+/** Videos you watch together are in [watchIn]. */
 fun timersIn(theme: String) = theme == "signal"
 fun onceIn(theme: String) = theme == "signal"
 /** Dice, gifts and video messages. */

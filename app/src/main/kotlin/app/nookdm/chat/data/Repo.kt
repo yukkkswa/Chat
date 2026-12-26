@@ -1,5 +1,9 @@
 package app.nookdm.chat.data
 
+import app.nookdm.chat.engine.RECAP_MIN
+import app.nookdm.chat.engine.Recap
+import app.nookdm.chat.engine.recapOf
+import app.nookdm.chat.engine.yearSpan
 import androidx.room.withTransaction
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -116,6 +120,9 @@ class Repo(val db: NookDatabase, private val store: PrefsStore, scope: Coroutine
     suspend fun liveStories(now: Long): List<Story> = db.stories().all(account).filter { now - it.ts < Story.LIFE }
     suspend fun polls(since: Long): List<Message> = db.messages().polls(account, since)
     fun calls() = db.messages().calls(account)
+    /** Whether there is enough of a year to look back on. */
+    suspend fun hasYear(year: Int): Boolean = yearSpan(year).let { db.messages().mineIn(account, it.first, it.last + 1) } >= RECAP_MIN
+    suspend fun recap(year: Int): Recap = yearSpan(year).let { recapOf(year, db.messages().span(account, it.first, it.last + 1), people.value.values) }
     suspend fun findAll(q: String): List<Message> = db.messages().findAll(account, q)
 
     // ---------- accounts ----------

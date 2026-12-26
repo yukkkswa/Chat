@@ -112,6 +112,7 @@ fun SheetHost() {
             is Sheet.Picture -> PictureView(sheet.url, close)
             is Sheet.Ask -> AlertDialog(close, { Btn(sheet.yes, tone = if (sheet.danger) Tone.DANGER else Tone.MAIN, small = true) { close(); sheet.onYes() } }, dismissButton = { Btn("Cancel", tone = Tone.SOFT, small = true, onClick = close) }, title = { Txt(sheet.title, size = 20f, color = skin.bright, weight = FontWeight.Bold) }, text = { Txt(sheet.text, color = skin.soft) }, containerColor = skin.sheet, modifier = OWN_WIDTH, properties = STEADY)
             is Sheet.Menu -> Bottom(sheet) { if (sheet.title.isNotEmpty()) Title(sheet.title); for (o in sheet.options) Item(o.icon, o.label, danger = o.danger, onClick = { close(); o.go() }) { Count(o.count) } }
+            is Sheet.Recap -> RecapScreen(sheet.year, close)
             Sheet.WhatsNew -> WhatsNew(close)
             Sheet.Accounts -> Bottom(sheet) { Accounts(close) }
             Sheet.NewPassword -> Bottom(sheet) { NewPassword(close) }

@@ -303,10 +303,12 @@ private fun HomeTab() {
         }
         return
     }
+    val year = recapReady()
     LazyColumn(Modifier.fillMaxSize(), state, contentPadding = if (s.flat) PaddingValues(bottom = 118.dp) else endSpace) {
         item("top") { top() }
         if (s.flat) item("act") { ActiveNow() }
         if (s.id == "telegram" && u.filter == "all") item("stories") { StoryRow() }
+        if (year != null) item("recap") { RecapNote(year) }
         items(rows, { it.id }) { ChatRow(it, Modifier.animateItem()) }
         if (rows.isEmpty()) item("none") { Empty("", if (u.filter == "unread") "You're all caught up." else "Nothing here yet.") }
     }

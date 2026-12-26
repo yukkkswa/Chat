@@ -8,6 +8,8 @@ import app.nookdm.chat.data.Media
 import app.nookdm.chat.data.Person
 import app.nookdm.chat.data.Repo
 import app.nookdm.chat.data.newId
+import app.nookdm.chat.net.ApiError
+import app.nookdm.chat.net.Cinema
 import java.time.LocalTime
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +31,7 @@ enum class Stage { RINGING, CONNECTING, LIVE, ENDED }
 data class Ongoing(
     val id: String, val friend: String, val incoming: Boolean, val stage: Stage = Stage.RINGING, /** When it was picked up. */ val since: Long = 0,
     val muted: Boolean = false, val loud: Boolean = false, /** Only a strip at the top, so you can use the rest of the app. */ val small: Boolean = false,
-    val mine: Boolean = false, val theirs: Boolean = false, val weak: Boolean = false, val note: String = "", /** [note] is something you can do something about. */ val broken: Boolean = false,
+    val mine: Boolean = false, val theirs: Boolean = false, val weak: Boolean = false, val note: String = "", /** What you two are watching. */ val film: Film? = null, /** [note] is something you can do something about. */ val broken: Boolean = false,
 ) { val on get() = stage != Stage.ENDED }
 
 enum class Pick { TAKE, REFUSE, MISS }
@@ -98,7 +100,7 @@ interface Line {
  * Calls with friends. [scope] is the same single thread the chats run on, so the two never trip over each other.
  * Nothing that was said is written down. What stays is an entry in the chat and what the friend remembers.
  */
-class Calls(private val repo: Repo, private val engine: ChatEngine, private val line: Line, private val scope: CoroutineScope) : Phone {
+class Calls(private val repo: Repo, private val engine: ChatEngine, private val line: Line, private val scope: CoroutineScope, private val cinema: Cinema) : Phone {
     private val _state = MutableStateFlow<Ongoing?>(null)
     val state: StateFlow<Ongoing?> = _state.asStateFlow()
     private var talk: Talk? = null
@@ -176,7 +178,7 @@ class Calls(private val repo: Repo, private val engine: ChatEngine, private val 
 
     // ---------- while it lasts ----------
     private fun begin(p: Person, incoming: Boolean) {
-        ringing?.cancel(); watching?.cancel()
+        ringing?.cancel(); watching?.cancel(); dark(); seen.clear()
         _state.value = Ongoing(newId(), p.id, incoming, loud = false)
     }
 
@@ -223,6 +225,59 @@ class Calls(private val repo: Repo, private val engine: ChatEngine, private val 
         }
     }
 
+    // ---------- Discord: watching something together ----------
+    private var reel = Reel()
+    private val seen = ArrayList<String>()
+    private val asked = HashSet<Int>()
+    private var eyes: Job? = null
+
+    /** Puts a video on for both of you. Returns what went wrong, or nothing. */
+    suspend fun watch(id: String): String = withContext(scope.coroutineContext.minusKey(Job)) {
+        val c = active?.takeIf { it.stage == Stage.LIVE && watchIn(repo.settings.theme) } ?: return@withContext "You can start a video once they've picked up."
+        val clip = try { cinema.look(id) } catch (e: ApiError) { return@withContext e.message ?: "YouTube didn't answer. Try again." }
+        clip ?: return@withContext "This video is private or can only be played on YouTube. Pick another one."
+        if (active?.id != c.id) return@withContext ""
+        dark()
+        val f = Film(id, clip.title, clip.by)
+        set { it.copy(film = f) }
+        seen += clip.title
+        talk?.let { if (!it.serious()) it.tell(startsFilm(f)) }
+        look(id, 0)
+        ""
+    }
+
+    /** Lets them see ahead a little. Whatever Gemini can't look at, they only know by its title. */
+    private fun look(id: String, piece: Int) {
+        if (!asked.add(piece)) return
+        val before = eyes
+        eyes = scope.launch {
+            before?.join()
+            val from = piece * PIECE
+            suspend fun notes(plain: Boolean) = try { cinema.notes(id, from, from + PIECE, plain) } catch (_: ApiError) { null }
+            val got = notes(false) ?: _state.value?.film?.takeIf { piece == 0 && it.length in 1..2 * PIECE }?.let { notes(true) }
+            val f = _state.value?.film?.takeIf { it.id == id } ?: return@launch
+            if (!got.isNullOrEmpty()) { reel.add(got); set { it.copy(film = it.film?.copy(eyes = Eyes.READY)) } }
+            else if (f.eyes == Eyes.LOADING) { set { it.copy(film = it.film?.copy(eyes = Eyes.BLIND)) }; if (talk?.serious() == false) talk?.tell("(the video doesn't load for you, you only see its title and a black screen. Mention it once, casually, and never pretend to have seen anything in it)") }
+        }
+    }
+
+    /** The player says how far it is, about twice a second. */
+    fun seen(id: String, at: Int, length: Int, playing: Boolean, over: Boolean = false): Job = scope.launch {
+        val f = active?.film?.takeIf { it.id == id } ?: return@launch
+        if (f.at != at || f.length != length || f.playing != playing || f.over != over) set { it.copy(film = f.copy(at = at, length = length, playing = playing, over = over)) }
+        val t = talk ?: return@launch
+        t.calm = playing
+        if (over && !f.over) { if (!t.serious()) t.tell("(the video is over. Say what you thought of it in a few words, if anything)"); return@launch }
+        if (!playing) return@launch
+        for (p in pieces(at, length)) look(id, p)
+        val s = _state.value ?: return@launch; val free = !s.mine && !s.theirs && !s.weak && !t.serious()
+        if (!free) reel.hush(now())
+        reel.next(at, now(), free)?.let { t.tell(it) }
+    }
+
+    fun unwatch(): Job = scope.launch { if (_state.value?.film != null) { dark(); if (talk?.serious() == false) talk?.tell("(they turned the video off. You're just talking again)") } }
+    private fun dark() { eyes?.cancel(); eyes = null; asked.clear(); reel = Reel(); talk?.calm = false; set { it.copy(film = null) } }
+
     /** What the person writes to somebody they are on the phone with is noticed there. */
     override fun tell(id: String, text: String) { if (on(id)) talk?.tell("(they just sent you this in the chat while you're talking: $text)") }
 
@@ -250,7 +305,7 @@ class Calls(private val repo: Repo, private val engine: ChatEngine, private val 
     suspend fun drop() = withContext(scope.coroutineContext.minusKey(Job)) {
         val jobs = listOfNotNull(ringing, watching, after)
         jobs.forEach { it.cancel() }; jobs.joinAll()
-        talk?.hangUp(); talk = null; audio = null
+        dark(); talk?.hangUp(); talk = null; audio = null
         if (_state.value != null) { _state.value = null; line.tone(null); line.knock(null); line.hold(false) }
     }
 
@@ -258,8 +313,9 @@ class Calls(private val repo: Repo, private val engine: ChatEngine, private val 
     /** [kind] is what the chat says about it, or nothing when no call came about. */
     private fun finish(kind: String, note: String, broken: Boolean = false, after: Long = 1300) {
         val c = active ?: return
+        dark(); val films = seen.toList(); seen.clear()
         val now = now(); val t = talk; talk = null; audio = null
-        _state.value = c.copy(stage = Stage.ENDED, note = note, broken = broken, mine = false, theirs = false, weak = false, small = c.small && !broken)
+        _state.value = c.copy(stage = Stage.ENDED, note = note, broken = broken, mine = false, theirs = false, weak = false, film = null, small = c.small && !broken)
         t?.hangUp()
         val said = t?.state?.value?.lines.orEmpty(); val seconds = if (c.since > 0) ((now - c.since) / 1000).toInt() else 0
         val reason = why
@@ -268,13 +324,13 @@ class Calls(private val repo: Repo, private val engine: ChatEngine, private val 
         this.after = scope.launch {
             line.knock(null); line.tone(null); line.hold(false)
             if (c.stage != Stage.RINGING || !c.incoming) line.tone("hangup")
-            val m = if (kind.isEmpty()) null else engine.logCall(c.friend, !c.incoming, kind, seconds)
+            val m = if (kind.isEmpty()) null else engine.logCall(c.friend, !c.incoming, kind, seconds, films.size)
             if (kind == Media.MISSED && c.incoming) repo.editDevice { it.copy(lastCall = now) }
             scope.launch { if (broken) delay(6000) else pause(after); if (_state.value?.id == c.id) _state.value = null }
             val p = repo.friend(c.friend) ?: return@launch
             when {
                 m == null -> {}
-                kind == Media.TALKED -> engine.talked(p.id, m.id, seconds, said)
+                kind == Media.TALKED -> engine.talked(p.id, m.id, seconds, said, films)
                 !c.incoming && kind == Media.MISSED -> engine.missed(p.id)
                 !c.incoming -> { pause(between(3000, 25_000)); engine.about(p.id, "(app information: they just called you and you declined, because $reason. Send one very short text about it, in your own way.)") }
                 kind == Media.DECLINED -> if (chance(if (p.attach == "chill") .3 else .65)) { pause(between(4000, 30_000)); engine.about(p.id, "(app information: you just called them and they declined. What you wanted: $reason One very short text, or just say it here.)") }

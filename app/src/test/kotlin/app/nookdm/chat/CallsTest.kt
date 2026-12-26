@@ -10,6 +10,7 @@ import androidx.work.Configuration
 import androidx.work.testing.WorkManagerTestInitHelper
 import app.nookdm.chat.data.*
 import app.nookdm.chat.engine.Dev
+import app.nookdm.chat.engine.Eyes
 import app.nookdm.chat.engine.Own
 import app.nookdm.chat.engine.Pick
 import app.nookdm.chat.engine.Stage
@@ -44,6 +45,7 @@ class CallsTest {
     private val server = MockWebServer()
     private val asked = CopyOnWriteArrayList<String>(); private val spoken = CopyOnWriteArrayList<String>()
     @Volatile private var line: WebSocket? = null
+    @Volatile private var blind = false
     private val phone = PretendPhone()
     private lateinit var g: Graph
 
@@ -56,13 +58,15 @@ class CallsTest {
                     override fun onMessage(webSocket: WebSocket, text: String) { spoken += text; if ("\"setup\"" in text) { line = webSocket; webSocket.send("""{"setupComplete":{}}""".encodeUtf8()) } }
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
                 }).build()
+                if (request.url.encodedPath == "/oembed") return if ("AAAAAAAAAAA" in request.url.query.orEmpty()) MockResponse.Builder().code(401).body("Unauthorized").build() else MockResponse.Builder().code(200).body("""{"title":"Dog (drives) a car","author_name":"Dogs"}""").build()
                 val body = request.body?.utf8() ?: ""; asked += body
+                if ("fileData" in body) return if (blind) MockResponse.Builder().code(403).body("""{"error":{"message":"private"}}""").build() else MockResponse.Builder().code(200).body("""{"candidates":[{"content":{"parts":[{"text":"{\"moments\":[{\"at\":\"0:04\",\"what\":\"the dog honks\",\"big\":3}]}"}]},"finishReason":"STOP"}]}""").build()
                 val text = if ("phone call, written down" in body) """{\"facts\":[\"has a dog called Biscuit\"],\"gist\":\"talked about the new dog\"}""" else "yeah"
                 return MockResponse.Builder().code(200).body("""{"candidates":[{"content":{"parts":[{"text":"$text"}]},"finishReason":"STOP"}]}""").build()
             }
         }
         server.start(); val u = server.url("/").toString().trimEnd('/')
-        g = Graph(app, Hosts(u, u, u, u), Room.inMemoryDatabaseBuilder(app, NookDatabase::class.java).build(), "test${System.nanoTime()}")
+        g = Graph(app, Hosts(u, u, u, u, u), Room.inMemoryDatabaseBuilder(app, NookDatabase::class.java).build(), "test${System.nanoTime()}")
         g.engine.pace = 0.0; g.calls.pace = 0.0; g.ears = { phone }; Own.still = true
         runBlocking { g.repo.awaitReady(); g.restore(Demo.backup(withKeys = true)); g.auth.later() }
     }
@@ -106,6 +110,21 @@ class CallsTest {
         g.repo.editPerson("theo") { it.copy(afkUntil = System.currentTimeMillis() + 60_000, afkWhy = "battery") }; g.calls.call("theo"); wait("the entry") { calls("theo").isNotEmpty() }
         assertEquals(Media.MISSED, calls("theo").single().media!!.kind); wait("the hold") { g.repo.friend("theo")!!.run { awaiting && holdUntil > 0 } }; assertTrue(spoken.isEmpty())
         g.repo.editPerson("theo") { it.copy(afkUntil = 0, holdUntil = 1) }; wait("their answer") { g.engine.sweep(true); asked.any { "tried to call you and you didn't pick up" in it } }
+    }
+
+    @Test fun `a video you watch together`() = runBlocking {
+        val id = "dQw4w9WgXcQ"; friendly(); assertTrue(g.calls.watch(id).isNotEmpty()); g.calls.call("theo"); wait("them") { now?.stage == Stage.LIVE }
+        assertTrue("private" in g.calls.watch("AAAAAAAAAAA")); assertNull(now!!.film)
+        assertEquals("", g.calls.watch(id)); assertEquals("Dog [drives] a car", now!!.film!!.title); wait("the start") { spoken.any { "put on a video" in it && "drives" in it } }
+        wait("their eyes") { now?.film?.eyes == Eyes.READY }; val ask = asked.first { "fileData" in it }; assertTrue("watch?v=$id" in ask && "600s" in ask && "MEDIA_RESOLUTION_LOW" in ask)
+        for (i in 0..5) g.calls.seen(id, i, 30, true).join(); wait("a reaction") { spoken.any { "the dog honks" in it } }; assertEquals(1, spoken.count { "the dog honks" in it })
+        // The answer is about this video only, and a finished one says so once.
+        g.calls.seen("somethingel", 9, 30, true).join(); assertEquals(5, now!!.film!!.at); repeat(3) { g.calls.seen(id, 30, 30, false, true).join() }; wait("the end") { spoken.any { "the video is over" in it } }; delay(200); assertEquals(1, spoken.count { "the video is over" in it })
+        g.calls.hangUp(); wait("the entry") { calls("theo").singleOrNull()?.media?.h == 1 }; wait("the end") { now == null }
+    }
+    @Test fun `a video they can't see`() = runBlocking {
+        blind = true; friendly(); g.calls.call("theo"); wait("them") { now?.stage == Stage.LIVE }; assertEquals("", g.calls.watch("dQw4w9WgXcQ")); wait("nothing") { now?.film?.eyes == Eyes.BLIND }; wait("the excuse") { spoken.any { "never pretend to have seen" in it } }
+        g.calls.unwatch().join(); assertNull(now!!.film); g.repo.editSettings { it.copy(theme = "signal") }; assertTrue(g.calls.watch("dQw4w9WgXcQ").isNotEmpty()); g.calls.hangUp().join()
     }
 
     @Test fun `one call at a time, and another account ends it`() = runBlocking {

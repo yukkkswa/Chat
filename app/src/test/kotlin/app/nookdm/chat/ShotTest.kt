@@ -14,6 +14,8 @@ import app.nookdm.chat.data.*
 import app.nookdm.chat.engine.Call
 import app.nookdm.chat.engine.Catalog
 import app.nookdm.chat.engine.Dev
+import app.nookdm.chat.engine.Eyes
+import app.nookdm.chat.engine.Film
 import app.nookdm.chat.engine.Live
 import app.nookdm.chat.engine.Ongoing
 import app.nookdm.chat.engine.Stage
@@ -64,7 +66,7 @@ abstract class Shots(private val theme: String) {
         start()
         go { closeAll() }; shot("1home"); go { open("maya") }; shot("2chat"); go { back(); open("gc") }; shot("3group"); go { back(); profile("maya") }; shot("4profile"); go { home(); go(Ui.YOU) }; shot("5settings"); go { go(Ui.STORE) }; shot("6store")
         go { home(); open("gc") }; dots("gc", "maya", "theo"); shot("3typing"); dots("gc"); go { home() }; runBlocking { graph.banners.emit(Banner("maya", graph.repo.friend("maya"), "Maya", "ok watch this")) }; shot("3banner"); go { home(); open("maya", "m2") }; shot("2jump"); go { home() }
-        news(); extras(); calls(); more()
+        news(); extras(); calls(); year(); more()
     }
     /** Pretends the voice note is half way, without asking Gemini. */
     @Suppress("UNCHECKED_CAST") private fun playing(p: Playing? = Playing("m8", Playback.PLAYING, 5200, 11_000)) {
@@ -96,12 +98,26 @@ abstract class Shots(private val theme: String) {
         val now = System.currentTimeMillis(); val f = graph.calls.javaClass.getDeclaredField("_state").apply { isAccessible = true }.get(graph.calls) as MutableStateFlow<Ongoing?>
         fun c(incoming: Boolean, stage: Stage, more: Ongoing.() -> Ongoing = { this }) { f.value = Ongoing("c1", "maya", incoming, stage, if (stage == Stage.LIVE) System.currentTimeMillis() - 83_000 else 0).more() }
         go { home() }; c(true, Stage.RINGING); shot("c1incoming"); c(false, Stage.RINGING); shot("c2calling"); c(false, Stage.LIVE) { copy(theirs = true, loud = true) }; shot("c3live"); c(false, Stage.LIVE) { copy(muted = true, weak = true) }; shot("c4muted")
+        if (theme == "discord") {
+            c(false, Stage.LIVE) { copy(theirs = true, film = Film("dQw4w9WgXcQ", "93% fail then GG, live reaction", "clips", 74, 214, true, eyes = Eyes.READY)) }; shot("c8watch"); c(false, Stage.LIVE); settle(300)
+            rule.onNode(androidx.compose.ui.test.hasContentDescription("Watch Together")).performClick(); shot("c9pick")
+        }
         c(false, Stage.ENDED) { copy(note = "Google refused the API key for calls.", broken = true, since = 0) }; shot("c5broken")
         fun put(id: String, who: String, kind: String, w: Int = 0) = runBlocking { graph.repo.addMessage(Message(id, "jonah", who, "", now - 400_000 + w, Media(Media.CALL, kind = kind, w = w))) }
         put("k1", ME, Media.TALKED, 754); put("k2", "jonah", Media.MISSED); put("k3", ME, Media.MISSED); put("k4", "jonah", Media.DECLINED); put("k5", "jonah", Media.TALKED, 41)
         c(false, Stage.LIVE) { copy(small = true) }; go { open("jonah") }; shot("c6chat"); f.value = null
         if (theme == "signal") { go { go(Ui.CALLS) }; shot("c7list") } else if (theme == "telegram") { go { home(); page("calls") }; shot("c7list") }
         go { home() }
+    }
+    /** A year with something in it, page by page. */
+    private fun year() {
+        val y = java.time.LocalDate.now().year; val z = java.time.ZoneId.systemDefault(); fun t(m: Int, d: Int, h: Int, min: Int) = java.time.LocalDateTime.of(y, m, d, h, min).atZone(z).toInstant().toEpochMilli()
+        runBlocking { graph.repo.db.messages().putAll((0 until 40).map { Message("yr$it", if (it % 3 == 0) "theo" else "maya", if (it % 4 == 0) "theo" else ME, if (it % 2 == 0) "literally 🔥" else "okay 💀", t(1, 1 + it % 9, 0, it), accountId = graph.repo.session.value!!) }) }
+        runBlocking { graph.repo.addMessage(Message("yrz", "jonah", ME, "happy holidays", System.currentTimeMillis())) }
+        go { home(); go(Ui.HOME) }; if (app.nookdm.chat.engine.recapYear(System.currentTimeMillis()) == y) { until("the note") { rule.onAllNodes(androidx.compose.ui.test.hasText("Your $y", substring = true)).fetchSemanticsNodes().isNotEmpty() }; shot("y0note") }
+        go { show(Sheet.Recap(y)) }; settle(1500)
+        for (i in 1..7) { if (rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Your $y", substring = true)).fetchSemanticsNodes().isEmpty()) break; shot("y$i"); rule.onNode(androidx.compose.ui.test.hasContentDescription("Your $y", substring = true)).performSemanticsAction(SemanticsActions.OnClick); settle(1200) }
+        go { closeAll(); home() }
     }
     /** What only this theme has. */
     private fun extras() {

@@ -137,6 +137,7 @@ sealed interface Sheet {
     data class Picture(val url: String) : Sheet
     data class Ask(val title: String, val text: String, val yes: String, val danger: Boolean = false, val onYes: () -> Unit) : Sheet
     data class Menu(val title: String, val options: List<Option>) : Sheet
+    data class Recap(val year: Int) : Sheet
     data object WhatsNew : Sheet
     data object Accounts : Sheet
     data object NewPassword : Sheet

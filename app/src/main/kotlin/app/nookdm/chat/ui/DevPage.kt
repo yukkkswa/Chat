@@ -120,6 +120,7 @@ fun DevPage() {
     Label("App")
     Card {
         Item(Ic.spark, "Show What's New", onClick = { u.show(Sheet.WhatsNew) }); Gap()
+        Item(Ic.clock, "Look back at this year", "Outside the season too", onClick = { u.recap(java.time.LocalDate.now().year) }); Gap()
         Item(Ic.box, "Back up now", "To Documents/Nook/nook-backup.json", onClick = { act { if (!g.repo.device.value.autosave) "Turn on the automatic backup in Data & Backup first" else if (g.backup.write()) "Saved" else "Nothing was saved" } })
     }
 

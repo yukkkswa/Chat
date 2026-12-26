@@ -20,12 +20,12 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 | --- | --- |
 | `NookApp.kt` | `Graph`, the hand-made dependency graph, and the glue between engine, sounds and notifications |
 | `data/` | Room entities and DAOs, `Repo` (StateFlows over the account that is logged in), `Auth` (`AuthRepository`, accounts, password hashing), preferences, key encryption, `Backup` and `Legacy` (v1 and v2 import) |
-| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Own` (storylines, trips, birthdays, weather) and `Circle` (fights and plans between friends), `Habits` (what friends notice, words that rub off), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `Calls` (who picks up, who calls, what a call leaves behind), `Talk` (one voice call with the Live API), `Stories`, `Extras` (what only one theme has: timers, effects, dice, gifts) |
-| `net/` | Gemini, its Live API for calls (`LiveSocket`), its voices (`Speech`), KLIPY, Pexels, Unsplash, `Reels` (keeps the clips of video messages in the cache). `Hosts` lets tests use a local server |
+| `engine/` | `World` (personas and countries), `Life` (sleep, week, mood, energy, presence), `Own` (storylines, trips, birthdays, weather) and `Circle` (fights and plans between friends), `Habits` (what friends notice, words that rub off), `Prompts`, `ChatEngine` (when and how someone answers), `Social` (requests, groups, gifts), text parsing, `Catalog` (store), `Dev` (Developer Mode state), `Calls` (who picks up, who calls, what a call leaves behind), `Talk` (one voice call with the Live API), `Stories`, `Watch` (what a friend says about a video you watch together), `Recap` (a year in numbers), `Extras` (what only one theme has: timers, effects, dice, gifts) |
+| `net/` | Gemini, its Live API for calls (`LiveSocket`), its voices (`Speech`), KLIPY, Pexels, Unsplash, `Cinema` (asks YouTube for a title and Gemini what happens in a video), `Reels` (keeps the clips of video messages in the cache). `Hosts` lets tests use a local server |
 | `backup/` | Automatic copy through MediaStore, v2 WebView import |
 | `audio/` | Sound packs made from PCM with `AudioTrack`, `CallAudio` (microphone and speaker of a call) and `VoiceNotes` (makes, caches and plays them) |
 | `work/` | `LifeWorker`, scheduling, notifications and their buttons, `CallService` (keeps a call going in the background) |
-| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages, `PollView.kt` and `StoryViews.kt` draw those per theme, `ExtraViews.kt` draws what only one theme has, `CallViews.kt` has the call screens, chat entries and call lists |
+| `ui/` | Compose. `Skin.kt` has colors and shapes per theme; each screen has the layouts. `AuthFlow.kt` is sign up and log in, `AccountPage.kt` and `DevPage.kt` are settings pages, `PollView.kt` and `StoryViews.kt` draw those per theme, `ExtraViews.kt` draws what only one theme has, `CallViews.kt` has the call screens, chat entries and call lists, `WatchViews.kt` the YouTube player and picker, `RecapViews.kt` the look back at a year |
 
 `app/src/main/assets/`: `personas.json`, `world.json`, `emoji.json`. Room schemas are in `app/schemas` and are committed.
 
@@ -73,6 +73,19 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 - The Live API takes the key in the address, so never log or show that address.
 - A friend keeps one voice, from `voiceFor`.
 
+## Watch Together
+
+- Discord only (`watchIn`), inside a live call. `Calls.watch` starts a video and `Ongoing.film` is what's on.
+- Only IDs that `videoIn` found are ever put into the page or a request. The page is YouTube's own player with its controls and logo, loaded with the `applicationId` as its address, which YouTube asks for. Never block its ads, cover it, or take the video from anywhere else. The app reads from the page, the page can't call the app.
+- `Cinema.notes` has Gemini look at the same link in pieces of `PIECE` seconds, only when they're needed. `Reel` picks what is worth a remark. If that fails they know the title only and say so (`Eyes.BLIND`), they never invent what's in a video.
+- While it plays, `Talk.calm` stops them from minding silence and keeps the speaker's sound out of the microphone.
+- `Media.CALL` keeps how many videos there were in `h`.
+
+## The look back at a year
+
+- Offered in December for that year and in January for the last one (`recapYear`), from `RECAP_MIN` messages on. All three themes have it because the owner asked for it, although none of the real apps does. Each has its own look.
+- `recapOf` is a pure function over the messages of one account. It says nothing about streaks and never nags. Nothing it finds is saved, only `Prefs.recap`, the last year that was opened or put away.
+
 ## Voice notes, polls and stories
 
 - A voice note is only words until someone presses play. Then `Speech` makes the sound and `VoiceNotes` keeps it in the cache, never in Room or a backup. Don't make sound ahead of time, it uses up the free limit.
@@ -84,7 +97,7 @@ The `debug` build is the one people install. It is shrunk with R8 and not debugg
 
 ## What only one theme has
 
-- `Extras.kt` says who has what: `burstsIn` (Discord), `timersIn` and `onceIn` (Signal), `playIn` and `effectsIn` (Telegram). New ones are made only in that theme. What is already in a chat shows in every theme.
+- `Extras.kt` says who has what: `burstsIn` and, in `Watch.kt`, `watchIn` (Discord), `timersIn` and `onceIn` (Signal), `playIn` and `effectsIn` (Telegram). New ones are made only in that theme. What is already in a chat shows in every theme.
 - **Timers.** `Message.lasts` is how long, `goneAt` when it's over. Your own start when sent, theirs when read. `ChatEngine.fade` really deletes them, also in `sweep`. `echo` keeps them in memory only, so a friend doesn't lose the thread. Friends never turn a timer on: it would delete the person's chats.
 - **View-once.** `Media.once` is `SEALED` or `OPENED`. Gemini gets the photo with one answer, then `opened` deletes the file and the address. `isPicture` is false for these, so they never land in a media grid.
 - **Dice** are rolled by `toss` before Gemini is asked, so nobody can cheat. Prompts only say what came out.

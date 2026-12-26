@@ -2,6 +2,13 @@ package app.nookdm.chat
 
 /** What's New. Opens once after every update, so each versionName in app/build.gradle.kts needs an entry here. */
 val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "3.8.0" to listOf(
+        "Discord: Watch Together. Put on a YouTube video during a call and your friend watches it with you",
+        "They react out loud to what's on the screen, stay quiet when nothing happens, and remember what you watched",
+        "Look back at your year in December and January: who you talked to most, your emoji of the year, your latest night and your calls. It has its own look in every theme",
+        "Everything in it is counted on your phone. Your top friend may have something to say about it",
+        "Developer Mode can open this year's look back at any time",
+    ),
     "3.7.0" to listOf(
         "Call your friends and really talk. Tap the phone in a chat or on a profile. They hear you, answer out loud and can be interrupted",
         "Whether they pick up depends on their day. They can be asleep, busy or not in the mood, and they hang up when they have to go",

@@ -40,7 +40,7 @@ import okhttp3.Response
 /** [code] is one of nokey, badkey, nomodel, limit, busy, empty, offline, timeout, klipy, photo, nophoto, thoughts or bad. */
 class ApiError(val code: String, message: String) : Exception(message)
 
-data class Turn(val role: String, val text: String, val images: List<String> = emptyList())
+data class Turn(val role: String, val text: String, val images: List<String> = emptyList(), val video: Footage? = null)
 data class HttpReply(val status: Int, val body: JsonElement?) { val ok get() = status in 200..299 }
 
 fun JsonElement?.at(key: String): JsonElement? = (this as? JsonObject)?.get(key)
@@ -62,7 +62,7 @@ fun looseJson(t: String): JsonElement? {
 fun okImage(u: String) = Regex("^https://[^\\s\"'<>\\\\]+$", RegexOption.IGNORE_CASE).matches(u)
 
 /** Where the services live. Tests point these at a local server. */
-data class Hosts(val gemini: String = "https://generativelanguage.googleapis.com", val klipy: String = "https://api.klipy.com", val pexels: String = "https://api.pexels.com", val unsplash: String = "https://api.unsplash.com")
+data class Hosts(val gemini: String = "https://generativelanguage.googleapis.com", val klipy: String = "https://api.klipy.com", val pexels: String = "https://api.pexels.com", val unsplash: String = "https://api.unsplash.com", val youtube: String = "https://www.youtube.com")
 
 class Http(val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()) {
     /** [limit] is how many milliseconds the whole call may take, answer included. */
@@ -131,13 +131,14 @@ class Gemini(private val http: Http, private val hosts: Hosts, private val keys:
                 for (t in contents) addJsonObject {
                     put("role", t.role)
                     putJsonArray("parts") {
+                        if (t.video != null) add(footage(t.video))
                         addJsonObject { put("text", t.text) }
                         for (i in t.images) addJsonObject { putJsonObject("inlineData") { put("mimeType", "image/jpeg"); put("data", i) } }
                     }
                 }
             }
             // Thinking counts as output, so it gets room of its own. Without that a long thought leaves nothing for the reply.
-            putJsonObject("generationConfig") { put("maxOutputTokens", max + if ("2.0" in m || "1.5" in m) 0 else 6144); if (json) put("responseMimeType", "application/json"); if (think != null) put("thinkingConfig", think) }
+            putJsonObject("generationConfig") { put("maxOutputTokens", max + if ("2.0" in m || "1.5" in m) 0 else 6144); if (json) put("responseMimeType", "application/json"); if (think != null) put("thinkingConfig", think); if (contents.any { it.video?.plain == false }) put("mediaResolution", "MEDIA_RESOLUTION_LOW") }
             if (system.isNotEmpty()) putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", system) } } }
         }
         val url = hosts.gemini.toHttpUrl().newBuilder().addPathSegments("v1beta/models").addPathSegment("$m:generateContent").build()

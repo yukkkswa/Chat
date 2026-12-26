@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
+import app.nookdm.chat.engine.recapYear
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,6 +107,9 @@ fun SettingsTab() {
     val email = (x.auth as? AuthState.SignedIn)?.account?.email
     @Composable fun Rows(vararg ids: String, tiles: Boolean = false) = Card { ids.forEachIndexed { i, id -> if (i > 0) Gap(); PageRow(id, tiles) } }
     @Composable fun News(tile: Boolean = false) = Item(Ic.spark, "What's New", tile = if (tile) Color(0xFFE0669E) else null, onClick = { u.show(Sheet.WhatsNew) }) { if (s.flat) Next() }
+    // Only around New Year, like the note above the chats.
+    val year = recapYear(x.now)
+    @Composable fun Year(tile: Boolean = false) { if (year != null) Item(Ic.clock, "Your $year", tile = if (tile) Color(0xFF8E5BD8) else null, onClick = { u.recap(year) }) { if (s.flat) Next() } }
     val up by remember { derivedStateOf { scroll.value > 0 } }
     LaunchedEffect(up) { u.lifted = up }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(endSpace)) {
@@ -115,7 +119,7 @@ fun SettingsTab() {
                     MeAvatar(74.dp, animate = true); Column(Modifier.weight(1f)) { Name(me, size = 20f, weight = FontWeight.Normal); if (email != null) Txt(masked(email), size = 14f, color = s.muted, lines = 1); Txt(me.username, size = 14.5f, color = s.soft, lines = 1) }
                     Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF595C6D)).clickable(onClickLabel = "View your profile", onClick = view), Alignment.Center) { Icon(Ic.eye, "View your profile", Modifier.size(20.dp), s.bright) }
                 }
-                Rows("account", "keys"); Inset(); Rows("look", "chat", "notif", "status", "data"); Inset(); Card { PageRow("about"); News(); if (x.dev) PageRow("dev") }
+                Rows("account", "keys"); Inset(); Rows("look", "chat", "notif", "status", "data"); Inset(); Card { PageRow("about"); News(); Year(); if (x.dev) PageRow("dev") }
             }
             "telegram" -> {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 20.dp, bottom = 16.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
@@ -123,13 +127,13 @@ fun SettingsTab() {
                     Name(me, Modifier.padding(horizontal = 24.dp), size = 22f, weight = FontWeight.SemiBold); Txt((if (email != null) masked(email) + " • " else "") + "@${me.username}", Modifier.padding(horizontal = 24.dp), 14f, s.muted, lines = 1)
                 }
                 Card { for ((i, t, go) in listOf(Triple(Ic.edit, "Edit Profile", edit), Triple(Ic.smile, "Set Status") { u.page("status") })) Row(Modifier.fillMaxWidth().clickable(onClick = go).padding(horizontal = 19.dp, vertical = 13.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) { Icon(i, null, Modifier.size(23.dp), s.link); Txt(t, size = 16f, color = s.link) } }
-                Spacer(Modifier.height(12.dp)); Rows("account", "keys", "calls", tiles = true); Spacer(Modifier.height(12.dp)); Rows("notif", "data", "look", "chat", tiles = true); Spacer(Modifier.height(12.dp)); Card { PageRow("about", true); Gap(); News(true); if (x.dev) { Gap(); PageRow("dev", true) } }
+                Spacer(Modifier.height(12.dp)); Rows("account", "keys", "calls", tiles = true); Spacer(Modifier.height(12.dp)); Rows("notif", "data", "look", "chat", tiles = true); Spacer(Modifier.height(12.dp)); Card { PageRow("about", true); Gap(); News(true); if (year != null) { Gap(); Year(true) }; if (x.dev) { Gap(); PageRow("dev", true) } }
             }
             else -> {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SearchField(q, { q = it }) }
                 val hits = PAGES.filter { it.id != "calls" && (it.id != "dev" || x.dev) && (it.title + " " + it.note).contains(q.trim(), true) }
                 if (q.isNotBlank()) { if (hits.isEmpty()) Empty("", "Nothing matches \"$q\".") else Rows(*hits.map { it.id }.toTypedArray()); return@Column }
-                Label("Account Settings"); Rows("account", "keys", "data"); Label("App Settings"); Rows("look", "notif", "status", "chat"); Label("What's New"); Card { News() }
+                Label("Account Settings"); Rows("account", "keys", "data"); Label("App Settings"); Rows("look", "notif", "status", "chat"); Label("What's New"); Card { News(); if (year != null) { Gap(); Year() } }
                 Label(if (x.dev) "Developer Settings" else "Support"); if (x.dev) Rows("dev", "about") else Rows("about")
                 Spacer(Modifier.height(18.dp)); if (email != null) Card { Item(Ic.logout, "Log Out", danger = true, onClick = { u.logOut() }) }
             }

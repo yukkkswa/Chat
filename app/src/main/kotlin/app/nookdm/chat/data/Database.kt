@@ -86,6 +86,8 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE accountId = :account AND sender != 'me' AND deleted = 0 AND media LIKE '%\"type\":\"present\"%' ORDER BY ts DESC LIMIT 60") fun myPresents(account: String): Flow<List<Message>>
     @Query("SELECT * FROM messages WHERE id = :id") fun watch(id: String): Flow<Message?>
     @Query("SELECT * FROM messages WHERE id = :id") suspend fun get(id: String): Message?
+    @Query("SELECT COUNT(*) FROM messages WHERE accountId = :account AND sender = 'me' AND deleted = 0 AND ts >= :from AND ts < :to") suspend fun mineIn(account: String, from: Long, to: Long): Int
+    @Query("SELECT * FROM messages WHERE accountId = :account AND ts >= :from AND ts < :to") suspend fun span(account: String, from: Long, to: Long): List<Message>
     @Query("SELECT * FROM messages WHERE accountId = :account ORDER BY ts") suspend fun all(account: String): List<Message>
     @Upsert suspend fun put(m: Message)
     @Upsert suspend fun putAll(m: List<Message>)

@@ -588,9 +588,9 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     suspend fun hush(id: String) { slot(id).let { it.job?.cancelAndJoin(); it.delivering = false; it.again = false }; quiet(id); repo.editPerson(id) { it.copy(awaiting = false, holdUntil = 0, readHold = false, seenTs = now(), onlineUntil = now() + HOUR) } }
 
     /** The entry a call leaves in the chat. */
-    suspend fun logCall(id: String, mine: Boolean, kind: String, seconds: Int): Message? {
+    suspend fun logCall(id: String, mine: Boolean, kind: String, seconds: Int, films: Int = 0): Message? {
         val p = repo.friend(id) ?: return null
-        val media = Media(Media.CALL, kind = kind, w = seconds)
+        val media = Media(Media.CALL, kind = kind, w = seconds, h = films)
         if (!mine && kind == Media.MISSED) return receive(id, p, "", media)
         val now = now(); val last = if (timersIn(repo.settings.theme)) p.timer else 0
         return repo.addMessage(Message(newId(), id, if (mine) ME else id, "", now, media, arrives = if (mine) now else 0, lasts = last, goneAt = if (last > 0) now + last else 0)).also { if (last > 0) fade() }
@@ -608,12 +608,13 @@ class ChatEngine(private val repo: Repo, private val gemini: Gemini, private val
     }
 
     /** After a talk: they feel closer to you, and remember what it was about. The words themselves are thrown away. */
-    suspend fun talked(id: String, message: String, seconds: Int, said: List<Said>) {
+    suspend fun talked(id: String, message: String, seconds: Int, said: List<Said>, films: List<String> = emptyList()) {
         val now = now()
         repo.editPerson(id) { it.copy(onlineUntil = now + 6 * MINUTE) }
         if (seconds < 8) return
         repo.editPerson(id) { addXp(shiftMood(it, if (seconds > 60) 7.0 else 2.0, now), min(14, 2 + seconds / 60 * 2)).copy(pings = 0, greeted = true, nextPingAt = rollPing(it, now)) }
-        val log = said.joinToString("\n") { "${if (it.mine) "USER" else "FRIEND"}: ${it.text.trim()}" }.takeLast(24_000)
+        val seen = films.joinToString("") { "[they watched \"$it\" together during the call]\n" }
+        val log = seen + said.joinToString("\n") { "${if (it.mine) "USER" else "FRIEND"}: ${it.text.trim()}" }.takeLast(24_000)
         if (said.count { it.mine } < 2) return
         val o = absorb(id, log, call = true) ?: return
         // In a chat where messages disappear, nothing about the call stays either.

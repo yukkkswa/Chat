@@ -55,6 +55,7 @@ import app.nookdm.chat.data.Wearer
 import app.nookdm.chat.engine.Ongoing
 import app.nookdm.chat.engine.Stage
 import app.nookdm.chat.engine.callName
+import app.nookdm.chat.engine.watchIn
 import kotlinx.coroutines.delay
 
 private val Hang = Color(0xFFE5484D)
@@ -94,7 +95,7 @@ fun Ui.call(p: Person) {
 
 // ============================================================ the call itself
 /** What every call screen is built from. */
-private class CallBits(val c: Ongoing, val p: Person, val status: String, val mute: () -> Unit, val loud: () -> Unit, val end: () -> Unit, val take: () -> Unit, val shrink: () -> Unit, val chat: () -> Unit) {
+private class CallBits(val c: Ongoing, val p: Person, val status: String, val mute: () -> Unit, val loud: () -> Unit, val end: () -> Unit, val take: () -> Unit, val shrink: () -> Unit, val chat: () -> Unit, val video: () -> Unit) {
     val rings get() = c.incoming && c.stage == Stage.RINGING
 }
 
@@ -121,12 +122,15 @@ fun CallScreen(c: Ongoing) {
         val k = activity?.getSystemService(KeyguardManager::class.java)
         if (k == null || !k.isKeyguardLocked) go() else k.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() { override fun onDismissSucceeded() = go() })
     }
-    val b = CallBits(c, p, statusOf(c), { u.tick(); calls.mute() }, { u.tick(); calls.loud() }, { u.buzz(12); calls.hangUp(c.id) }, { u.withMic { calls.answer(c.id) } }, { unlocked { calls.small(true) } }, { unlocked { calls.small(true); u.open(p.id) } })
+    var picking by remember { mutableStateOf(false) }
+    val b = CallBits(c, p, statusOf(c), { u.tick(); calls.mute() }, { u.tick(); calls.loud() }, { u.buzz(12); calls.hangUp(c.id) }, { u.withMic { calls.answer(c.id) } }, { unlocked { calls.small(true) } }, { unlocked { calls.small(true); u.open(p.id) } }, { unlocked { picking = true } })
     BackHandler { if (!c.on) calls.hangUp(c.id) else if (!b.rings) b.shrink() }
     val view = LocalView.current
     DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
     // Nothing underneath gets the taps that miss a button.
-    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}) { when (s.id) { "signal" -> SignalCall(b); "telegram" -> TelegramCall(b); else -> DiscordCall(b) } }
+    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}) { when (s.id) { "signal" -> SignalCall(b); "telegram" -> TelegramCall(b); else -> DiscordCall(b) }
+        if (picking && watchIn(s.id) && c.stage == Stage.LIVE) VideoPicker(p) { picking = false }
+    }
 }
 
 /** A round button of a call. [on] means it is switched on, which turns it white in every one of these apps. */
@@ -161,22 +165,26 @@ private fun DiscordCall(b: CallBits) {
             Knob(Ic.sound, "Speaker", 38.dp, c.loud, Color(0xFF1C1D21), go = b.loud)
         }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(9.dp)) {
-            Tile(b.p, b.p.shown, c.theirs, false, c.stage != Stage.LIVE, Modifier.weight(1f)); Tile(me, me.name, c.mine, c.muted, false, Modifier.weight(1f))
+            if (c.film != null) {
+                Spacer(Modifier.weight(1f)); key(c.film.id) { Screening(c, c.film, b.p) }
+                Row(Modifier.fillMaxWidth().height(132.dp), Arrangement.spacedBy(9.dp)) { Tile(b.p, b.p.shown, c.theirs, false, false, Modifier.weight(1f).fillMaxHeight(), 58.dp); Tile(me, me.name, c.mine, c.muted, false, Modifier.weight(1f).fillMaxHeight(), 58.dp) }
+                Spacer(Modifier.weight(1f))
+            } else { Tile(b.p, b.p.shown, c.theirs, false, c.stage != Stage.LIVE, Modifier.weight(1f)); Tile(me, me.name, c.mine, c.muted, false, Modifier.weight(1f)) }
         }
         Fault(b, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 22.dp))
         if (c.broken) return@Column
         val square = RoundedCornerShape(18.dp); val grey = Color(0xFF2A2B31)
         Row(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF151619)).padding(10.dp), Arrangement.spacedBy(12.dp)) {
-            Knob(if (c.muted) Ic.micOff else Ic.mic, "Mute", 56.dp, c.muted, grey, shape = square, go = b.mute); Knob(Ic.msgFill, "Open the chat", 56.dp, bg = grey, shape = square, go = b.chat); Knob(Ic.phoneDown, "Disconnect", 56.dp, bg = Hang, shape = square, go = b.end)
+            Knob(if (c.muted) Ic.micOff else Ic.mic, "Mute", 56.dp, c.muted, grey, shape = square, go = b.mute); if (c.stage == Stage.LIVE) Knob(Ic.watch, "Watch Together", 56.dp, bg = grey, shape = square, go = b.video); Knob(Ic.msgFill, "Open the chat", 56.dp, bg = grey, shape = square, go = b.chat); Knob(Ic.phoneDown, "Disconnect", 56.dp, bg = Hang, shape = square, go = b.end)
         }
     }
 }
 
 @Composable
-private fun Tile(p: Wearer, name: String, talks: Boolean, muted: Boolean, faint: Boolean, modifier: Modifier) {
+private fun Tile(p: Wearer, name: String, talks: Boolean, muted: Boolean, faint: Boolean, modifier: Modifier, face: Dp = 92.dp) {
     val shape = RoundedCornerShape(18.dp); val edge by animateColorAsState(if (talks) Online else Color.Transparent, tween(120), label = "edge")
     Box(modifier.fillMaxWidth().clip(shape).background(lerp(hue(p.hue), Color.Black, if (faint) .82f else .62f)).border(3.dp, edge, shape), Alignment.Center) {
-        Box(Modifier.graphicsLayer { alpha = if (faint) .55f else 1f }.padding(26.dp)) { Avatar(p, 92.dp, ring = Color.Transparent, animate = true) }
+        Box(Modifier.graphicsLayer { alpha = if (faint) .55f else 1f }.padding(26.dp)) { Avatar(p, face, ring = Color.Transparent, animate = true) }
         Row(Modifier.align(Alignment.BottomStart).padding(11.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(9.dp)).padding(horizontal = 9.dp, vertical = 5.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) { if (muted) Icon(Ic.micOff, "Muted", Modifier.size(14.dp), Hang); Txt(name, size = 13f, color = Color.White, weight = FontWeight.SemiBold, lines = 1) }
     }
 }

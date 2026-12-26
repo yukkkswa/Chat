@@ -434,6 +434,8 @@ data class Prefs(
     val lastLore: Long = 0,
     val recentEmoji: List<String> = emptyList(),
     val models: List<String> = emptyList(),
+    /** The last year whose look back was opened or put away. */
+    val recap: Int = 0,
 )
 
 /** What this phone remembers, whoever is logged in. */

@@ -4,10 +4,17 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import app.nookdm.chat.engine.Calls
+import app.nookdm.chat.engine.recapNote
+import app.nookdm.chat.engine.recapYear
+import app.nookdm.chat.net.Cinema
 import app.nookdm.chat.engine.Leash
+import app.nookdm.chat.engine.Life
 import app.nookdm.chat.engine.Line
+import app.nookdm.chat.engine.Recap
+import app.nookdm.chat.engine.Sleep
 import app.nookdm.chat.engine.Stage
 import app.nookdm.chat.engine.Talk
+import app.nookdm.chat.engine.tier
 import app.nookdm.chat.work.CallService
 import android.app.Application
 import android.content.Context
@@ -133,7 +140,7 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
         override fun tone(kind: String?) { val s = repo.settings; if (kind == "ring" || kind == "ringback") { if (kind == "ringback" || s.sounds || s.vibration) sounds.loop(s.theme, kind, s.vibration) } else { sounds.stopLoop(); if (kind != null) sounds.play(s.theme, kind) } }
         override fun hold(on: Boolean) = if (on) CallService.start(app) else CallService.stop(app)
         override suspend fun knock(p: Person?) { val c = calls.state.value; if (p == null || c == null) notifier.quiet() else notifier.ringing(p, c, look()) }
-    }, life)
+    }, life, Cinema(http, hosts, { repo.keys.value }, { repo.settings }))
     /** The microphone and speaker of the next call. Tests put a pretend phone here. */
     var ears: () -> CallAudio = { PhoneAudio(app) }
     init { engine.phone = calls }
@@ -267,6 +274,16 @@ class Graph(private val app: Application, private val hosts: Hosts = Hosts(), db
         val p = repo.person(m.sender) ?: return fail("They aren't here any more, so nobody can read this one out")
         voices.toggle(m.id, words, voiceFor(p), voiceStyle(p, m.ts), fail)
     }
+
+    /** You looked back at a year. The friend you wrote with the most has something to say about it, once. */
+    fun recapSeen(r: Recap) { scope.launch {
+        if (repo.prefs.value.recap >= r.year || recapYear(System.currentTimeMillis()) != r.year) return@launch
+        repo.editPrefs(quiet = true) { it.copy(recap = r.year) }
+        val p = r.top.firstOrNull()?.let { repo.friend(it.first) } ?: return@launch
+        if (!r.enough || p.muted || Life.sleep(p, System.currentTimeMillis()) == Sleep.ASLEEP) return@launch
+        delay((12_000 * engine.pace).toLong())
+        engine.about(p.id, recapNote(r, p.tier >= 2))
+    } }
 
     fun endCall() { call?.hangUp(); call = null }
 
